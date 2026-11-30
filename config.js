@@ -5,7 +5,7 @@
 self.WORK_CONFIG = { // (self = 페이지와 알림용 서비스워커 모두에서 읽혀요)
   appName: "꽃밥워크",
   company: "꽃밥이야기",
-  version: "0.18",
+  version: "0.19",
 
   // 업무일지 사이트 (메뉴의 '업무일지'를 누르면 열려요). 없으면 "" 로 두면 메뉴가 숨겨져요.
   worklogUrl: "worklog/",

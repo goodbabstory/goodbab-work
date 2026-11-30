@@ -664,21 +664,26 @@ function worklogView() {
   if (MODE === "demo") return `<div class="empty" style="padding:60px 10px">체험판에서는 업무일지를 열 수 없어요.<br>실제 계정으로 로그인하면 이 자리에 업무일지가 바로 보여요.</div>`;
   return `<div class="wl-ph"></div>`;
 }
-let wlHost = null;
+let wlHost = null, wlTimer = null;
+const wlAllowed = () => ME && MODE === "fb" && !isGuest();
+function wlMake() {
+  if (wlHost || !wlAllowed()) return;
+  wlHost = document.createElement("div"); wlHost.id = "wl-host";
+  wlHost.innerHTML = `<iframe src="${esc(CFG.worklogUrl || "worklog/")}?embed=1" title="업무일지" allow="clipboard-write"></iframe>`;
+  document.body.insertBefore(wlHost, $("#modal-root"));
+  syncWorklog();
+}
 function syncWorklog() {
-  const on = ME && MODE === "fb" && !isGuest() && route().name === "worklog";
-  if (!on) { if (wlHost) { if (!ME) { wlHost.remove(); wlHost = null; } else wlHost.style.display = "none"; } document.documentElement.classList.remove("wl-on"); return; }
-  if (!wlHost) {
-    wlHost = document.createElement("div"); wlHost.id = "wl-host";
-    wlHost.innerHTML = `<iframe src="${esc(CFG.worklogUrl || "worklog/")}?embed=1" title="업무일지" allow="clipboard-write"></iframe>`;
-    document.body.insertBefore(wlHost, $("#modal-root"));
-  }
-  document.documentElement.classList.add("wl-on");
+  if (!wlAllowed()) { clearTimeout(wlTimer); wlTimer = null; if (wlHost) { wlHost.remove(); wlHost = null; } document.documentElement.classList.remove("wl-on"); return; }
+  const on = route().name === "worklog";
+  // 로그인 후 몇 초 뒤 미리 불러 두면 업무일지 탭이 바로 열려요
+  if (!wlHost) { if (on) wlMake(); else if (!wlTimer) wlTimer = setTimeout(wlMake, 4000); if (!wlHost) return; }
+  document.documentElement.classList.toggle("wl-on", on);
   const vis = (sel) => { const el = $(sel, app); return el && getComputedStyle(el).display !== "none" ? el.getBoundingClientRect() : null; };
   const head = vis(".mtop") || vis(".topbar"); const nav = vis(".mnav"); const c = $(".content", app);
   const top = head ? head.bottom : 0; const bottom = nav ? nav.top : window.innerHeight;
   const left = isMobile() || !c ? 0 : c.getBoundingClientRect().left;
-  Object.assign(wlHost.style, { display: "block", top: top + "px", left: left + "px", height: Math.max(0, bottom - top) + "px" });
+  Object.assign(wlHost.style, { visibility: on ? "visible" : "hidden", top: top + "px", left: left + "px", height: Math.max(0, bottom - top) + "px" });
 }
 
 function blockedNote() {

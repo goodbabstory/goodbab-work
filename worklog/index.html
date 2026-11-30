@@ -399,15 +399,24 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 /* 꽃밥워크 안에서: 로고·로그아웃 숨기고 여백 줄이기 */
 html.embed header.top .brand{display:none}
 html.embed #mOut,html.embed #mInst{display:none}
-html.embed #app{padding-top:0}
-html.embed header.top{padding-top:8px}
+/* 한 줄 머리: 사업장 탭(옆으로 밀기) + 메뉴 버튼만 */
+html.embed #app{padding:0 12px 96px}
+html.embed header.top{padding:8px 0 6px}
+html.embed .topbar{display:flex!important;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-radius:18px}
+html.embed .topbar .tabs{flex:1;min-width:0;display:flex;flex-wrap:nowrap;overflow-x:auto;margin:0;padding:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+html.embed .topbar .tabs::-webkit-scrollbar{display:none}
+html.embed .topbar .tabs button{flex:none;white-space:nowrap;padding:7px 13px;font-size:14px}
+html.embed .who{flex:none}
+html.embed .who b,html.embed .who .ver{display:none}
+html.embed #subTabs{margin:2px auto 8px}
+@media(max-width:520px){html.embed #app{padding:0 8px 96px}html.embed .daywrap .card,html.embed .card{padding:12px}}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="firebase-config.js"></script>
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='41';
+const APP_VER='42';
 // 꽃밥워크 안에 들어가 있을 때 (같은 주소라 로그인도 함께 돼요)
 const EMBED=/[?&]embed=1/.test(location.search)||window.self!==window.top;
 if(EMBED)document.documentElement.classList.add('embed'); // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
