@@ -575,3 +575,27 @@ input.pin[type=date] { width: auto; }
 .wiz-bar .btn:not(.primary):not(.danger) { color: var(--ink); }
 .wiz-bar .btn.danger { color: var(--bad); background: #fff; }
 .btn { white-space: nowrap; }
+
+/* ── 새 창: 뒤 화면 고정 ── */
+html.locked, html.locked body { overflow: hidden; overscroll-behavior: none; }
+html.locked body { position: fixed; left: 0; right: 0; width: 100%; }
+html.locked .content { overflow: hidden; }
+.modal-bg { overscroll-behavior: contain; }
+.modal { overscroll-behavior: contain; }
+.dlg-bg { z-index: 70; place-items: center; padding: 16px; }
+.modal.dlg { max-width: 460px; border-radius: 18px; }
+#toast { z-index: 90; }
+
+/* ── 결재 양식 종이 (플로우 양식처럼) ── */
+.paper-t td.sub-th { background: #f1ede9; font-weight: 700; text-align: center; white-space: nowrap; width: 70px; }
+.paper-t th.center { text-align: center; background: #e4e0dc; }
+.paper-t td.b { font-weight: 800; }
+.paper-t td.del { width: 30px; text-align: center; border-left: 0; }
+.paper-t td.del .link { color: var(--muted); font-size: 15px; }
+.rads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.rads label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.rads .sl { color: #bbb; }
+.rads span.sel { font-weight: 800; color: var(--accent); }
+.paper-note { font-size: 12.5px; color: #555; margin: 18px 0 0; padding-left: 18px; line-height: 1.8; }
+.paper-foot { text-align: center; font-weight: 700; margin: 24px 0 0; letter-spacing: 1px; }
+.paper-t.rows input.pin { min-width: 60px; }

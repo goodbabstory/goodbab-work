@@ -97,7 +97,7 @@ function salesOf(sid, d) {
 }
 
 const Demo = {
-  key: "goodbab-work-demo-v4",
+  key: "goodbab-work-demo-v5",
   start() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(this.key) || "null"); } catch (e) { /* 무시 */ }
@@ -339,7 +339,7 @@ function seed() {
   ev("박소정 연차", addDays(t, 9), "team", "u3", "", "", addDays(t, 10));
   ev("은행 방문", t, "personal", "u2", "10:00");
   const approvals = {
-    a1: { id: "a1", sid: "bojagi", formId: "expense", kind: "expense", type: "지출결의서", title: "11월 북촌 주방 소모품 구입", data: { title: "11월 북촌 주방 소모품 구입", reason: "주방 소모품(랩, 위생장갑, 세제) 구입 비용 결재 요청드립니다." }, rows: [{ date: addDays(t, -2), item: "위생장갑", qty: 10, price: 12000, amount: 120000 }, { date: addDays(t, -2), item: "랩", qty: 6, price: 15000, amount: 90000 }, { date: addDays(t, -1), item: "세제", qty: 4, price: 19000, amount: 76000 }], amount: 286000, handlers: ["u2"], refs: [], author: "u4", at: now - 20 * H, status: "pending", line: [{ uid: "u2", status: "wait" }, { uid: "u1", status: "wait" }] },
+    a1: { id: "a1", sid: "bojagi", formId: "expense", kind: "expense", type: "지출결의서", title: "11월 북촌 주방 소모품 구입", data: { title: "11월 북촌 주방 소모품 구입", reason: "주방 소모품(랩, 위생장갑, 세제) 구입 비용 결재 요청드립니다." }, rows: [{ item: "위생장갑", qty: 10, price: 12000, supply: 120000, vat: 0, amount: 120000 }, { item: "랩", qty: 6, price: 15000, supply: 90000, vat: 0, amount: 90000 }, { item: "세제", qty: 4, price: 19000, supply: 76000, vat: 0, amount: 76000 }], amount: 286000, handlers: ["u2"], refs: [], author: "u4", at: now - 20 * H, status: "pending", line: [{ uid: "u2", status: "wait" }, { uid: "u1", status: "wait" }] },
     a2: { id: "a2", sid: "pida", type: "휴가신청서", title: "연차 사용 신청 (2일)", body: "개인 사유로 연차를 신청합니다.", from: addDays(t, 9), to: addDays(t, 10), author: "u3", at: now - 48 * H, status: "approved", line: [{ uid: "u5", status: "ok", at: now - 40 * H }, { uid: "u1", status: "ok", at: now - 30 * H }] },
     a3: { id: "a3", sid: "hq", type: "구매요청서", title: "인사동 포스기 교체", body: "기존 포스기 고장 잦음. 교체 요청합니다.", amount: 1350000, author: "u2", at: now - 5 * H, status: "pending", line: [{ uid: "u5", status: "ok", at: now - 3 * H, comment: "확인" }, { uid: "u1", status: "wait" }] },
   };
@@ -1030,24 +1030,34 @@ function calendarView() {
 // ── 전자결재 (플로우·싸인투게더처럼: 양식 → 결재라인 → 편집 → 기타정보) ──
 // 기본 양식. 관리자는 '전자결재 양식 등록'에서 양식을 더 만들 수 있어요 (work_forms)
 const FORMS = [
+  { id: "draft", name: "기안지", desc: "일반 기안 (제목·상세내용)", kind: "memo", cat: "일반" },
   { id: "memo", name: "품의서", desc: "품의서", kind: "memo", cat: "일반" },
-  { id: "expense", name: "지출결의서", desc: "자동 합계 포함 지출 결의서", kind: "expense", cat: "지출" },
-  { id: "expense2", name: "지출품의서(자동합계x)", desc: "자동합계 미포함", kind: "expenseManual", cat: "지출" },
-  { id: "purchase", name: "구매요청서", desc: "물품 구매 요청", kind: "purchase", cat: "지출" },
+  { id: "expense", name: "지출결의서", desc: "자동 합계 (공급가액·부가세 따로 / 합산 금액)", kind: "expense", cat: "지출" },
+  { id: "purchase", name: "구매요청서", desc: "물품 구매 요청 (자동 합계)", kind: "purchase", cat: "지출" },
   { id: "leave", name: "휴가 신청서", desc: "휴가, 연차 신청을 위한 양식", kind: "leave", cat: "인사" },
   { id: "report", name: "업무보고서", desc: "업무 보고", kind: "memo", cat: "일반" },
 ];
-const FORM_KINDS = { memo: "일반 문서 (제목·내용)", expense: "지출결의서 (자동 합계)", expenseManual: "지출품의서 (금액 직접 입력)", purchase: "구매요청서 (자동 합계)", leave: "휴가 신청서" };
+const FORM_KINDS = { memo: "기안지 모양 (제목·상세내용)", expense: "지출결의서 모양 (내역·자동 합계)", purchase: "구매요청서 모양 (내역·자동 합계)", leave: "휴가 신청서 모양" };
 const allForms = () => [...FORMS.map((f) => ({ ...f, builtin: true })), ...vis("forms").filter((f) => !f.off && f.id !== "_line" && f.name)];
 // 회사 기본 결재선: 예) 1차 상무님 결재 → 회계 담당 결재 확인. 대표님은 임원이라 '결재 문서 조회'에서 언제든 열람
 const baseLine = () => { const x = D.forms._line; return x && (x.line || []).length ? x : null; };
 const formOf = (id) => allForms().find((f) => f.id === id) || FORMS[0];
-const ROWS_N = { expense: 8, expenseManual: 8, purchase: 6 };
-const LEAVE_TYPES = ["연차", "오전 반차", "오후 반차", "병가", "경조사", "기타"];
+const LEAVE_KINDS = ["휴가", "연차", "반차", "출산", "경조사", "기타"];
 const n0 = (v) => num(v);
-function apprSum(kind, rows) {
-  return (rows || []).reduce((a, r) => a + (kind === "expenseManual" ? n0(r.amount) : n0(r.qty) * n0(r.price)), 0);
+const money = (n) => Math.round(n || 0).toLocaleString("ko-KR");
+const isMoneyKind = (k) => k === "expense" || k === "purchase" || k === "expenseManual";
+// 한 줄 계산: 공급가액 = 수량×단가, 부가세 = 10% (직접 고치면 그 값), 합계 = 공급가액+부가세 / 합산 모드는 금액 = 수량×단가
+function rowCalc(r, vatMode, kind) {
+  if (kind === "expenseManual") { const t = n0(r.amount); return { supply: t, vat: 0, total: t, autoVat: 0 }; }
+  const supply = n0(r.qty) * n0(r.price);
+  if (!vatMode) return { supply, vat: 0, total: supply, autoVat: 0 };
+  const autoVat = Math.round(supply * 0.1); const vat = r.vat !== undefined && r.vat !== "" && r.vat !== null ? n0(r.vat) : autoVat;
+  return { supply, vat, total: supply + vat, autoVat };
 }
+function apprCalc(kind, rows, vatMode) {
+  return (rows || []).reduce((a, r) => { const c = rowCalc(r, vatMode, kind); return { supply: a.supply + c.supply, vat: a.vat + c.vat, total: a.total + c.total }; }, { supply: 0, vat: 0, total: 0 });
+}
+const apprSum = (kind, rows, vatMode) => apprCalc(kind, rows, vatMode).total;
 function leaveDays(d) {
   if (!d.from) return 0; if (/반차/.test(d.leaveType || "")) return 0.5;
   const a = new Date(d.from + "T00:00:00"), b = new Date((d.to || d.from) + "T00:00:00");
@@ -1063,42 +1073,60 @@ function apprState(a) {
 }
 const myHandle = (a) => a.status === "approved" && (a.handlers || []).includes(ME.uid) && !a.handledAt;
 const involved = (a) => a.author === ME.uid || (a.approvers || []).includes(ME.uid) || (a.line || []).some((s) => s.uid === ME.uid);
-const apprDept = (uid) => { const u = user(uid); return u.dept || (u.role === "staff" ? storeName(u.storeId) : ROLE_L[u.role] || ""); };
+const apprDept = (uid) => { const u = user(uid); return u.dept || (u.role === "staff" ? storeName(u.storeId) : u.role === "guest" ? "외부" : "본사"); };
+const PLACES = () => ["본사", ...(CFG.stores || []).map((s) => s.name)];
 
-// 문서 종이 (편집할 때는 입력칸, 볼 때는 글자)
+// 문서 종이 (편집할 때는 입력칸, 볼 때는 글자) — 보내 주신 플로우 양식 모양
 function apprPaper(kind, d, rows, edit, meta) {
   d = d || {}; rows = rows || [];
   const fld = (k, ph, type) => (edit ? `<input class="pin" data-aw="data.${k}" value="${esc(d[k] || "")}" placeholder="${esc(ph || "")}" ${type ? `type="${type}"` : ""}>` : `<span>${esc(d[k] || "")}</span>`);
-  const area = (k, ph) => (edit ? `<textarea class="pin" data-aw="data.${k}" rows="4" placeholder="${esc(ph || "")}">${esc(d[k] || "")}</textarea>` : `<div style="white-space:pre-wrap">${fmtText(d[k] || "")}</div>`);
-  const head = `<tr><th>제목</th><td colspan="5">${fld("title", "제목 입력")}</td></tr>
-    <tr><th>신청자</th><td>${esc(uName(meta.author))}</td><th>직책</th><td>${esc(user(meta.author).title || "")}</td><th>소속</th><td>${esc(apprDept(meta.author))}</td></tr>`;
-  let body = "";
-  if (kind === "expense" || kind === "expenseManual" || kind === "purchase") {
-    const sum = apprSum(kind, rows); const pur = kind === "purchase";
-    const cols = pur ? [["item", "품명"], ["spec", "규격"], ["qty", "수량"], ["price", "단가(원)"], ["amount", "금액(원)"], ["vendor", "구매처"]] : [["date", "일자"], ["item", "항목"], ["qty", "수량"], ["price", "단가(원)"], ["amount", "금액(원)"], ["note", "비고"]];
-    const cell = (r, i, k) => {
-      const auto = k === "amount" && kind !== "expenseManual";
-      if (auto) return `<td class="num" data-aw-sum="${i}">${(n0(r.qty) * n0(r.price)).toLocaleString("ko-KR")}</td>`;
-      if (!edit) return `<td class="${["qty", "price", "amount"].includes(k) ? "num" : ""}">${["qty", "price", "amount"].includes(k) && r[k] ? n0(r[k]).toLocaleString("ko-KR") : esc(r[k] || "")}</td>`;
-      return `<td><input class="pin ${["qty", "price", "amount"].includes(k) ? "num" : ""}" data-aw="rows.${i}.${k}" value="${esc(r[k] || "")}" ${["qty", "price", "amount"].includes(k) ? 'inputmode="numeric"' : k === "date" ? 'type="date"' : ""} placeholder="${esc(cols.find((c) => c[0] === k)[1].replace(/\(원\)/, ""))}"></td>`;
-    };
+  const area = (k, ph, rowsN) => (edit ? `<textarea class="pin" data-aw="data.${k}" rows="${rowsN || 4}" placeholder="${esc(ph || "")}">${esc(d[k] || "")}</textarea>` : `<div style="white-space:pre-wrap;min-height:${(rowsN || 2) * 10}px">${fmtText(d[k] || "")}</div>`);
+  const radio = (k, opts) => `<div class="rads">${opts.map((o) => edit ? `<label><input type="radio" name="r-${k}" data-aw="data.${k}" value="${esc(o)}" ${d[k] === o ? "checked" : ""}> ${esc(o)}</label>` : `<span class="${d[k] === o ? "sel" : ""}">${d[k] === o ? "◉" : "○"} ${esc(o)}</span>`).join('<span class="sl">/</span>')}</div>`;
+  const nameRow = (label) => `<tr><th>${label}</th><td class="sub-th">이름</td><td>${edit ? `<input class="pin" data-aw="data.name" value="${esc(d.name || "")}" placeholder="이름">` : esc(d.name || uName(meta.author))}</td><td class="sub-th">사업장</td><td>${edit ? `<select class="pin" data-aw="data.place">${PLACES().map((x) => `<option ${d.place === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>` : esc(d.place || apprDept(meta.author))}</td></tr>`;
+  const title = `<tr><th>제목</th><td colspan="4">${fld("title", "제목 입력")}</td></tr>`;
+  let html = "";
+  if (isMoneyKind(kind)) {
+    const vat = kind !== "expenseManual" && !!d.vatMode; const pur = kind === "purchase"; const tot = apprCalc(kind, rows, vat);
     const shown = edit ? rows : rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null));
-    body = `<tr><th>금 액</th><td colspan="5"><b id="awTotal">${sum.toLocaleString("ko-KR")}</b> 원 ${kind === "expenseManual" ? '<span class="muted" style="font-size:12px">(각 줄 금액의 합)</span>' : '<span class="muted" style="font-size:12px">(자동 합계)</span>'}</td></tr>
-      <tr><th>${pur ? "구매 사유" : "지출사유"}</th><td colspan="5">${area("reason", pur ? "구매 사유" : "지출사유")}</td></tr>
-      </table><table class="paper-t rows"><tr>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr>
-      ${shown.map((r, i) => `<tr>${cols.map(([k]) => cell(r, i, k)).join("")}</tr>`).join("") || `<tr><td colspan="6" class="muted" style="text-align:center">내역 없음</td></tr>`}
-      <tr class="sum"><td colspan="4">합계</td><td class="num" id="awTotal2">${sum.toLocaleString("ko-KR")}</td><td></td></tr>`;
-    if (edit) body += `</table><button type="button" class="btn sm" data-act="awAddRow" style="margin-top:8px">＋ 줄 추가</button><table class="paper-t">`;
+    const numIn = (i, k, ph) => `<input class="pin num" data-aw="rows.${i}.${k}" value="${esc(rows[i][k] ?? "")}" inputmode="numeric" placeholder="${ph}">`;
+    const txt = (i, k, ph) => (edit ? `<input class="pin" data-aw="rows.${i}.${k}" value="${esc(rows[i][k] || "")}" placeholder="${ph}">` : esc(rows[i][k] || ""));
+    const head = vat ? ["항목", "수량", "단가", "공급가액", "부가세", "합계금액", "비고"] : ["항목", "수량", "단가", "금액(원)", "비고"];
+    if (pur) head[0] = "품명";
+    const body = shown.map((r, i0) => {
+      const i = edit ? i0 : rows.indexOf(r); const c = rowCalc(r, vat, kind);
+      const q = edit ? numIn(i, "qty", "수량") : money(n0(r.qty)); const pr = edit ? numIn(i, "price", "단가") : money(n0(r.price));
+      const cells = vat
+        ? `<td>${txt(i, "item", pur ? "품명" : "항목")}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num" data-aw-supply="${i}">${money(c.supply)}</td><td class="num">${edit ? `<input class="pin num" data-aw="rows.${i}.vat" value="${esc(r.vat ?? "")}" inputmode="numeric" placeholder="${money(c.autoVat)}" data-aw-vatph="${i}" title="비워 두면 10% 자동, 면세면 0">` : money(c.vat)}</td><td class="num b" data-aw-sum="${i}">${money(c.total)}</td><td>${txt(i, "note", "비고")}</td>`
+        : `<td>${txt(i, "item", pur ? "품명" : "항목")}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num b" data-aw-sum="${i}">${money(c.total)}</td><td>${txt(i, "note", "비고")}</td>`;
+      return `<tr>${cells}${edit ? `<td class="del"><button type="button" class="link" data-act="awDelRow" data-v="${i}" title="이 줄 지우기">✕</button></td>` : ""}</tr>`;
+    }).join("");
+    const sumRow = vat
+      ? `<tr class="sum"><td colspan="3">합계</td><td class="num" id="awSupply">${money(tot.supply)}</td><td class="num" id="awVat">${money(tot.vat)}</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`
+      : `<tr class="sum"><td colspan="3">합계</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`;
+    html = `<table class="paper-t">${title}${nameRow(pur ? "요청자" : "신청자")}
+      <tr><th>${pur ? "구매사유" : "지출사유"}</th><td colspan="4">${area("reason", pur ? "구매 사유" : "지출 사유", 3)}</td></tr>
+      <tr><th>금액</th><td colspan="4"><b id="awTotal">${money(tot.total)}</b> 원 ${vat ? `<span class="muted" style="font-size:12px">(공급가액 <span id="awSupply2">${money(tot.supply)}</span> + 부가세 <span id="awVat2">${money(tot.vat)}</span>)</span>` : ""}
+        ${edit && kind !== "expenseManual" ? `<div class="rads" style="margin-top:6px"><label><input type="radio" name="vm" data-act-change="awVat" value="0" ${vat ? "" : "checked"}> 합산 금액으로 적기</label><label><input type="radio" name="vm" data-act-change="awVat" value="1" ${vat ? "checked" : ""}> 공급가액·부가세 따로 적기</label></div>` : ""}</td></tr></table>
+      <table class="paper-t rows"><tr>${head.map((h) => `<th>${h}</th>`).join("")}${edit ? "<th></th>" : ""}</tr>
+      ${body || `<tr><td colspan="${head.length}" class="muted" style="text-align:center">내역 없음</td></tr>`}${sumRow}</table>
+      ${edit ? `<button type="button" class="btn sm" data-act="awAddRow" style="margin:-8px 0 14px">＋ 내역 한 줄 추가</button>` : ""}
+      <table class="paper-t">${pur ? `<tr><th>구매처</th><td colspan="4">${fld("vendor", "구매처 (선택)")}</td></tr>` : `<tr><th>입금계좌</th><td colspan="4">${fld("account", "은행 / 계좌번호 / 예금주")}</td></tr>`}
+      <tr><th>기타</th><td colspan="4">${area("etc", "기타 (선택)", 2)}</td></tr></table>
+      <p class="paper-foot">${pur ? "위와 같이 구매를 요청합니다." : "위 금액을 영수(청구) 합니다."}</p>`;
   } else if (kind === "leave") {
-    body = `<tr><th>휴가 종류</th><td colspan="5">${edit ? `<select class="pin" data-aw="data.leaveType">${LEAVE_TYPES.map((t) => `<option ${d.leaveType === t ? "selected" : ""}>${t}</option>`).join("")}</select>` : esc(d.leaveType || "")}</td></tr>
-      <tr><th>기간</th><td colspan="5">${fld("from", "", "date")} ~ ${fld("to", "", "date")} <span class="muted" id="awDays">(${leaveDays(d)}일)</span></td></tr>
-      <tr><th>사유</th><td colspan="5">${area("reason", "휴가 사유")}</td></tr>
-      <tr><th>비상연락처</th><td colspan="5">${fld("contact", "휴가 중 연락처")}</td></tr>`;
+    html = `<table class="paper-t">${title}${nameRow("신청자")}
+      <tr><th>신청 구분</th><td colspan="4">${radio("applyType", ["신청", "취소"])}</td></tr>
+      <tr><th>휴가 종류</th><td colspan="4">${radio("leaveType", LEAVE_KINDS)}<div class="muted" style="font-size:12px;margin-top:4px">*경조사 / 기타인 경우 사유란에 간단 명료하게 내용을 기재하여 주시기 바랍니다.</div></td></tr>
+      <tr><th>휴가 기간</th><td colspan="4">${fld("from", "", "date")} ~ ${fld("to", "", "date")} <span class="muted" id="awDays">(${leaveDays(d)}일)</span></td></tr>
+      <tr><th>휴가 사유</th><td colspan="4">${area("reason", "휴가 사유 입력", 3)}</td></tr>
+      <tr><th>비상 연락망</th><td colspan="4">${fld("contact", "비상 연락망")}</td></tr></table>
+      <ol class="paper-note"><li>연차 사용은 근로기준법에 따라 전년도에 발생한 개인별 잔여 연차에 한해 사용을 원칙으로 한다.</li><li>경조사 휴가는 행사일을 증명할 수 있는 가족관계 증명서 또는 등본, 청첩장 등을 제출한다.</li><li>공가(예비군/민방위)는 사전에 통지서를, 사후에 참석증을 반드시 제출한다.</li></ol>
+      <p class="paper-foot">상기와 같이 휴가 신청서를 제출 하오니 확인 부탁드립니다.</p>`;
   } else {
-    body = `<tr><th>내용</th><td colspan="5">${area("body", "결재 받을 내용을 적어 주세요")}</td></tr>`;
+    html = `<table class="paper-t">${title}${nameRow("기안자")}
+      <tr><th colspan="5" class="center">상세내용</th></tr><tr><td colspan="5">${area("body", "상세 내용을 적어 주세요", 14)}</td></tr></table>`;
   }
-  return `<div class="paper"><h2>${esc(meta.formName)}</h2><table class="paper-t">${head}${body}</table>
-    <p class="muted" style="text-align:center;font-size:12px;margin-top:18px">위와 같이 ${kind === "leave" ? "휴가를 신청" : "결재를 요청"}합니다. · ${fmtDate(ymd(new Date(meta.at || Date.now())))}</p></div>`;
+  return `<div class="paper"><h2>${esc(meta.formName)}</h2>${html}<p class="muted" style="text-align:right;font-size:12px;margin-top:10px">${fmtDate(ymd(new Date(meta.at || Date.now())))}</p></div>`;
 }
 
 // 결재선 칸 (기안·결재·합의)
@@ -1149,6 +1177,7 @@ function approvalView() {
 // ── 문서 보기 (전체 화면) ──
 function apprModal(a) {
   const f = formOf(a.formId); const kind = a.kind || (a.amount ? "expenseManual" : "memo");
+  // 저장된 줄은 계산값(부가세 포함)이 들어 있어요
   const data = a.data || { title: a.title, body: a.body, reason: a.body };
   const rows = a.rows || [];
   const turn = myTurn(a); const handle = myHandle(a);
@@ -1171,7 +1200,7 @@ function apprModal(a) {
       <div class="wiz-doc">${apprPaper(kind, data, rows, false, { author: a.author, formName: a.type || f.name, at: a.at })}</div>
     </div>
     <div class="wiz-bar">${canWithdraw ? `<button class="btn" data-act="withdrawAppr" data-id="${a.id}">회수</button>` : ""}<span class="grow"></span>
-      ${watch && !turn ? `<input id="apprComment" class="input" placeholder="의견을 적어 주세요" style="max-width:360px"><button class="btn" data-act="addOpinion" data-id="${a.id}">의견 남기기</button><button class="btn danger" data-act="overReject" data-id="${a.id}">반려</button>` : turn ? `<input id="apprComment" class="input" placeholder="결재 의견 (선택)" style="max-width:320px"><button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
+      ${watch && !turn ? `<button class="btn" data-act="addOpinion" data-id="${a.id}">💬 의견 남기기</button><button class="btn danger" data-act="overReject" data-id="${a.id}">반려</button>` : turn ? `<button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
   </div>`;
 }
 
@@ -1190,7 +1219,8 @@ function awNew() {
 }
 function awPick(formId) {
   const aw = ui.aw; const f = formOf(formId); aw.formId = formId; aw.kind = f.kind;
-  aw.data = { title: "", leaveType: "연차" }; aw.rows = Array.from({ length: ROWS_N[f.kind] || 0 }, () => ({}));
+  const place = ME.role === "staff" ? storeName(ME.storeId) || "본사" : "본사";
+  aw.data = { title: "", name: dn(ME), place, applyType: "신청", leaveType: "연차", vatMode: false }; aw.rows = isMoneyKind(f.kind) ? [{}] : [];
   if (!aw.line.length) aw.line = ((NOTI.reads || {}).myLine || []).filter((s) => D.users[s.uid]).map((s) => ({ ...s })) ;
   if (!aw.line.length) aw.line = (aw.defaultLine || []).map((s) => ({ ...s }));
   aw.step = 1;
@@ -1261,8 +1291,12 @@ function awSet(path, v) {
   // 합계·일수 바로 고치기 (다시 그리지 않아서 입력이 끊기지 않아요)
   const m = $(".modal"); if (!m) return;
   if (path.startsWith("rows.")) {
-    const i = Number(ps[1]); const r = aw.rows[i]; const c = $(`[data-aw-sum="${i}"]`, m); if (c) c.textContent = (n0(r.qty) * n0(r.price)).toLocaleString("ko-KR");
-    const sum = apprSum(aw.kind, aw.rows).toLocaleString("ko-KR"); ["#awTotal", "#awTotal2"].forEach((id) => { const e = $(id, m); if (e) e.textContent = sum; });
+    const i = Number(ps[1]); const vat = !!aw.data.vatMode; const c = rowCalc(aw.rows[i], vat, aw.kind);
+    const set = (sel, val) => { const e = $(sel, m); if (e) e.textContent = val; };
+    set(`[data-aw-sum="${i}"]`, money(c.total)); set(`[data-aw-supply="${i}"]`, money(c.supply));
+    const ph = $(`[data-aw-vatph="${i}"]`, m); if (ph) ph.placeholder = money(c.autoVat);
+    const t = apprCalc(aw.kind, aw.rows, vat);
+    set("#awTotal", money(t.total)); set("#awTotal2", money(t.total)); set("#awSupply", money(t.supply)); set("#awVat", money(t.vat)); set("#awSupply2", money(t.supply)); set("#awVat2", money(t.vat));
   }
   if (/data\.(from|to|leaveType)/.test(path)) { const e = $("#awDays", m); if (e) e.textContent = `(${leaveDays(aw.data)}일)`; }
 }
@@ -1272,14 +1306,16 @@ function awCheck(step) {
   if (step >= 2 && new Set(aw.line.map((s) => s.uid)).size !== aw.line.length) return "결재선에 같은 사람이 두 번 들어가 있어요";
   if (step >= 3 && !(aw.data.title || "").trim()) return "제목을 입력해 주세요";
   if (step >= 3 && aw.kind === "leave" && !aw.data.from) return "휴가 기간을 입력해 주세요";
+  if (step >= 3 && isMoneyKind(aw.kind) && !aw.rows.some((r) => (r.item || "").trim() || n0(r.price))) return "내역을 한 줄 이상 적어 주세요";
   return "";
 }
 async function awSubmit() {
   const aw = ui.aw; const err = awCheck(3); if (err) return toast(err);
   const btn = $("#awSubmit"); if (btn) { btn.disabled = true; btn.textContent = "올리는 중…"; }
   const f = formOf(aw.formId); const id = rid(); const line = aw.line.filter((s) => s.uid).map((s) => ({ uid: s.uid, kind: s.kind || "approve", status: "wait" }));
-  const rows = aw.rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null)).map((r) => (aw.kind === "expenseManual" ? r : { ...r, amount: n0(r.qty) * n0(r.price) }));
-  const amount = ["expense", "expenseManual", "purchase"].includes(aw.kind) ? apprSum(aw.kind, rows) : 0;
+  const vat = !!aw.data.vatMode;
+  const rows = aw.rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null)).map((r) => { const c = rowCalc(r, vat, aw.kind); return { ...r, supply: c.supply, vat: c.vat, amount: c.total }; });
+  const amount = isMoneyKind(aw.kind) ? apprCalc(aw.kind, rows, vat).total : 0;
   const doc = { formId: aw.formId, kind: aw.kind, type: f.name, title: aw.data.title.trim(), data: { ...aw.data, ...(aw.kind === "leave" ? { days: leaveDays(aw.data) } : {}) }, rows, amount,
     line, refs: aw.refs, handlers: aw.handlers, overseers: aw.overseers, opinions: [], approvers: [...new Set([...line.map((s) => s.uid), ...aw.refs, ...aw.handlers, ...aw.overseers])],
     memo: aw.memo || "", expiresAt: Date.now() + aw.expire * 864e5, author: ME.uid, at: Date.now(), status: "pending", files: [], from: aw.data.from || "", to: aw.data.to || "" };
@@ -1671,8 +1707,20 @@ document.addEventListener("focusout", (ev) => { if (ev.target && ev.target.id ==
 // 모달
 // ─────────────────────────────────────────────
 const modalRoot = $("#modal-root");
-function openModal(html, cls) { modalRoot.innerHTML = `<div class="modal-bg ${cls ? "big" : ""}" data-act="modalBg"><div class="modal ${cls || ""}" role="dialog">${html}</div></div>`; const f = $("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea", modalRoot); if (f && !isMobile()) f.focus(); }
-function closeModal() { modalRoot.innerHTML = ""; ui.modalPost = null; ui.aw = null; }
+let _lockY = 0;
+function lockScroll() { // 창이 떠 있는 동안 뒤 화면이 스크롤되지 않게 (아이폰·아이패드 포함)
+  const h = document.documentElement; if (h.classList.contains("locked")) return;
+  _lockY = window.scrollY; h.classList.add("locked"); document.body.style.top = `-${_lockY}px`;
+}
+function unlockScroll() {
+  const h = document.documentElement; if (!h.classList.contains("locked") || modalRoot.innerHTML || dialogRoot.innerHTML) return;
+  h.classList.remove("locked"); document.body.style.top = ""; window.scrollTo(0, _lockY);
+}
+const dialogRoot = document.createElement("div"); dialogRoot.id = "dialog-root"; document.body.appendChild(dialogRoot);
+function openDialog(html) { dialogRoot.innerHTML = `<div class="modal-bg dlg-bg"><div class="modal dlg" role="dialog">${html}</div></div>`; lockScroll(); const t = $("textarea", dialogRoot); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
+function closeDialog() { dialogRoot.innerHTML = ""; unlockScroll(); }
+function openModal(html, cls) { lockScroll(); modalRoot.innerHTML = `<div class="modal-bg ${cls ? "big" : ""}" data-act="modalBg"><div class="modal ${cls || ""}" role="dialog">${html}</div></div>`; const f = $("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea", modalRoot); if (f && !isMobile()) f.focus(); }
+function closeModal() { modalRoot.innerHTML = ""; ui.modalPost = null; ui.aw = null; unlockScroll(); }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2400); }
 
 function userChecks(name, selected, lock = [], sid = "all") {
@@ -1791,15 +1839,29 @@ const A = {
   forgotPw: () => toast("관리자에게 비밀번호 초기화를 요청해 주세요 (업무일지 관리자 화면)"),
   newAppr: () => { awNew(); openModal(awView(), "big"); },
   apprF: (el) => { ui.apprFilter[el.dataset.k] = el.value; schedule(); },
-  addOpinion: (el) => {
-    const a = D.approvals[el.dataset.id]; const text = (($("#apprComment") || {}).value || "").trim(); if (!text) return toast("의견을 적어 주세요");
-    const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; Store.patch("approvals", a.id, { opinions }); a.opinions = opinions;
-    openModal(apprModal(a), "big"); toast("의견을 남겼어요");
-  },
-  overReject: (el) => {
-    const a = D.approvals[el.dataset.id]; if (!confirm(a.status === "approved" ? "이미 승인된 문서예요. 반려할까요?" : "이 문서를 반려할까요?")) return;
-    const text = (($("#apprComment") || {}).value || "").trim(); const opinions = text ? [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }] : a.opinions || [];
-    Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions }); closeModal(); toast("반려했어요");
+  addOpinion: (el) => openDialog(`<div class="modal-head"><h3>💬 의견 남기기</h3><button class="icon-btn" data-act="closeDialog">✕</button></div>
+    <div class="modal-body"><textarea id="dlgText" class="input" rows="5" placeholder="의견을 적어 주세요"></textarea></div>
+    <div class="modal-foot"><button class="btn" data-act="closeDialog">닫기</button><button class="btn primary" data-act="dlgGo" data-do="opinion" data-id="${el.dataset.id}">의견 남기기</button></div>`),
+  overReject: (el) => { const a = D.approvals[el.dataset.id]; openDialog(`<div class="modal-head"><h3>반려</h3><button class="icon-btn" data-act="closeDialog">✕</button></div>
+    <div class="modal-body">${a.status === "approved" ? '<p class="login-err">이미 승인된 문서예요. 반려하면 결재가 취소돼요.</p>' : ""}<label class="muted" style="font-size:13px;font-weight:700">반려 사유</label><textarea id="dlgText" class="input" rows="5" placeholder="반려 사유를 적어 주세요"></textarea></div>
+    <div class="modal-foot"><button class="btn" data-act="closeDialog">닫기</button><button class="btn danger" data-act="dlgGo" data-do="overReject" data-id="${a.id}">반려하기</button></div>`); },
+  dlgGo: (el) => {
+    const a = D.approvals[el.dataset.id]; const text = (($("#dlgText") || {}).value || "").trim(); const what = el.dataset.do;
+    if (!a) return closeDialog();
+    if ((what === "opinion" || what === "reject" || what === "overReject") && !text) return toast(what === "opinion" ? "의견을 적어 주세요" : "반려 사유를 적어 주세요");
+    if (what === "opinion") {
+      const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; Store.patch("approvals", a.id, { opinions }); a.opinions = opinions;
+      closeDialog(); openModal(apprModal(a), "big"); return toast("의견을 남겼어요");
+    }
+    if (what === "overReject") {
+      Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions: [...(a.opinions || []), { uid: ME.uid, text: "반려: " + text, at: Date.now() }] });
+      closeDialog(); closeModal(); return toast("반려했어요");
+    }
+    const i = curStep(a); if (i < 0 || a.line[i].uid !== ME.uid) return closeDialog();
+    const ok = what === "approve";
+    const line = a.line.map((x, j) => (j === i ? { ...x, status: ok ? "ok" : "no", at: Date.now(), comment: text } : x));
+    const status = !ok ? "rejected" : line.every((x) => x.status === "ok") ? "approved" : "pending";
+    Store.patch("approvals", a.id, { line, status }); closeDialog(); closeModal(); toast(ok ? "승인했어요" : "반려했어요");
   },
   handleAppr: (el) => { Store.patch("approvals", el.dataset.id, { handledAt: Date.now(), handledBy: ME.uid }); closeModal(); toast("결재 확인을 마쳤어요"); },
   formAdmin: () => openModal(formAdminView()),
@@ -1836,17 +1898,19 @@ const A = {
   awResetLine: () => { ui.aw.line = []; ui.aw.refs = []; ui.aw.handlers = []; awRedraw(); },
   awFiles: (el) => { const fs = [...el.files]; el.value = ""; const big = fs.filter((f) => f.size > MAX_FILE); if (big.length) toast("50MB가 넘는 파일은 뺐어요"); ui.aw.files.push(...fs.filter((f) => f.size <= MAX_FILE)); awRedraw(); },
   awUnfile: (el) => { ui.aw.files.splice(Number(el.dataset.v), 1); awRedraw(); },
-  awAddRow: () => { ui.aw.rows.push({}); awRedraw(); },
+  awAddRow: () => { ui.aw.rows.push({}); awRedraw(); setTimeout(() => { const i = $$(`[data-aw^="rows.${ui.aw.rows.length - 1}.item"]`)[0]; if (i) i.focus(); }, 30); },
+  awDelRow: (el) => { ui.aw.rows.splice(Number(el.dataset.v), 1); if (!ui.aw.rows.length) ui.aw.rows.push({}); awRedraw(); },
+  awVat: (el) => { ui.aw.data.vatMode = el.value === "1"; awRedraw(); },
   awExpire: (el) => { ui.aw.expire = Number(el.dataset.v); awRedraw(); },
   awSubmit: () => awSubmit(),
   awExit: () => { if (ui.aw && ui.aw.step > 0 && !confirm("작성 중인 결재 문서를 닫을까요? 적은 내용은 사라져요.")) return; closeModal(); },
   openAppr: (el, ev) => { ev.preventDefault(); ui.pop = null; const a = D.approvals[el.dataset.id]; if (a) { if (route().name !== "approval") go("#/approval"); openModal(apprModal(a), "big"); } },
   decide: (el) => {
-    const a = D.approvals[el.dataset.id]; const i = curStep(a); if (i < 0 || a.line[i].uid !== ME.uid) return;
-    const ok = el.dataset.v === "ok"; if (!ok && !confirm("반려할까요?")) return;
-    const line = a.line.map((s, j) => (j === i ? { ...s, status: ok ? "ok" : "no", at: Date.now(), comment: ($("#apprComment") || {}).value || "" } : s));
-    const status = !ok ? "rejected" : line.every((s) => s.status === "ok") ? "approved" : "pending";
-    Store.patch("approvals", a.id, { line, status }); closeModal(); toast(ok ? "승인했어요" : "반려했어요");
+    const a = D.approvals[el.dataset.id]; const ok = el.dataset.v === "ok"; const agree = ((a.line || [])[curStep(a)] || {}).kind === "agree";
+    const label = ok ? (agree ? "합의" : "승인") : "반려";
+    openDialog(`<div class="modal-head"><h3>${label}</h3><button class="icon-btn" data-act="closeDialog">✕</button></div>
+      <div class="modal-body"><label class="muted" style="font-size:13px;font-weight:700">${ok ? "결재 의견" : "반려 사유"}</label><textarea id="dlgText" class="input" rows="5" placeholder="${ok ? "" : "반려 사유를 적어 주세요"}">${ok ? (agree ? "합의합니다" : "승인합니다") : ""}</textarea></div>
+      <div class="modal-foot"><button class="btn" data-act="closeDialog">닫기</button><button class="btn ${ok ? "primary" : "danger"}" data-act="dlgGo" data-do="${ok ? "approve" : "reject"}" data-id="${a.id}">${label}하기</button></div>`);
   },
   withdrawAppr: (el) => { if (confirm("결재를 회수할까요?")) { Store.patch("approvals", el.dataset.id, { status: "withdrawn" }); closeModal(); } },
   room: (el) => { ui.room = el.dataset.v; schedule(); setTimeout(() => { const i = $("#chatInput"); if (i && !isMobile()) i.focus(); }, 50); },
@@ -1871,7 +1935,8 @@ const A = {
     await Store.invite(id, nv); await Store.invite(old.id, null); D.invites[id] = { ...nv, id }; openModal(inviteDone(D.invites[id]));
   },
   closeModal: () => closeModal(),
-  modalBg: (el, ev) => { if (ev.target === el) closeModal(); },
+  modalBg: () => {}, // 바깥을 눌러도 닫히지 않아요 (닫기 버튼으로만)
+  closeDialog: () => closeDialog(),
   installHelp: () => openModal(`<div class="modal-head"><h3>홈 화면에 추가하기</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body"><p><b>아이폰 (사파리)</b><br>아래 공유 버튼 <b>⬆︎</b> → <b>홈 화면에 추가</b></p><p><b>안드로이드 (크롬)</b><br>오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b></p><p class="muted">추가하면 카톡처럼 아이콘을 눌러 바로 열 수 있어요.</p></div><div class="modal-foot"><button class="btn primary" data-act="closeModal">확인</button></div>`),
 };
 
@@ -1992,9 +2057,9 @@ document.addEventListener("click", (ev) => {
 });
 document.addEventListener("change", (ev) => { const el = ev.target.closest("[data-act-change]"); if (el && A[el.dataset.actChange]) A[el.dataset.actChange](el, ev); });
 document.addEventListener("input", (ev) => { const b = ev.target.dataset && ev.target.dataset.bind; if (b) ui.draft[b] = ev.target.value; const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw) awSet(w, ev.target.value); });
-document.addEventListener("change", (ev) => { const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw && ev.target.tagName === "SELECT") awSet(w, ev.target.value); });
+document.addEventListener("change", (ev) => { const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw && (ev.target.tagName === "SELECT" || ev.target.type === "radio")) awSet(w, ev.target.value); });
 document.addEventListener("submit", (ev) => { const f = ev.target.closest("[data-form]"); if (!f) return; ev.preventDefault(); const fn = F[f.dataset.form]; if (fn) fn(f); });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (modalRoot.innerHTML) closeModal(); else if (ui.pop) { ui.pop = null; schedule(); } } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (modalRoot.innerHTML || dialogRoot.innerHTML) return; else if (ui.pop) { ui.pop = null; schedule(); } } });
 window.addEventListener("hashchange", () => { ui.pop = null; const r = route(); if (r.name !== "project") ui.projTab = "feed"; if (r.name !== "chat" && isMobile()) ui.room = null; closeModal(); render(); });
 let wasMobile = isMobile();
 window.addEventListener("resize", () => { if (isMobile() !== wasMobile) { wasMobile = isMobile(); schedule(); } });
