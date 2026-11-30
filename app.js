@@ -138,6 +138,11 @@ const FB = {
     const key = [...new TextEncoder().encode(String(name).normalize("NFC").trim())].map((b) => b.toString(16).padStart(2, "0")).join("");
     let idx = null;
     try { const s = await this.fs.doc("loginIndex/" + key).get(); idx = s.exists ? s.data() : null; } catch (e) { console.warn(e); }
+    const low = String(name).normalize("NFC").trim().toLowerCase();
+    if (!idx && low !== String(name).normalize("NFC").trim()) { // 휴대폰이 첫 글자를 대문자로 바꾼 경우
+      const k2 = [...new TextEncoder().encode(low)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      try { const s = await this.fs.doc("loginIndex/" + k2).get(); idx = s.exists ? s.data() : null; } catch (e) { console.warn(e); }
+    }
     if (!idx) throw new Error("아이디 또는 비밀번호가 맞지 않아요.");
     try { await this.auth.signInWithEmailAndPassword(idx.email, pw); } catch (e) {
       throw new Error(/network/.test(e.code || "") ? "네트워크 연결을 확인해 주세요." : "아이디 또는 비밀번호가 맞지 않아요.");
@@ -1310,7 +1315,7 @@ function joinView(token) {
     ${joinState.loading ? '<p class="muted">초대 정보를 확인하는 중…</p>' : joinState.err ? `<p class="login-err" style="margin-top:12px">${esc(joinState.err)}</p><a class="btn" style="width:100%;justify-content:center" href="#/">로그인 화면으로</a>` : `
     <p class="muted"><b style="color:var(--ink)">${esc(v.displayName)}</b>님, 환영해요!<br>${v.role === "guest" ? `${esc(CFG.company || "")}의 <b style="color:var(--ink)">${esc(v.projectName || "프로젝트")}</b>에 초대되었어요` : `${esc(CFG.company || "")} · ${esc(v.role === "staff" ? wsName(v.storeId) : ROLE_L[v.role])}`}</p>
     <form data-form="join">
-      <div class="field"><label>사용할 아이디</label><input name="id" required autocomplete="username" placeholder="예: 김꽃밥 또는 kimflower"></div>
+      <div class="field"><label>사용할 아이디</label><input name="id" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="예: 김꽃밥 또는 kimflower"></div>
       <div class="field"><label>비밀번호 (6자 이상)</label><input name="pw" type="password" required minlength="6" autocomplete="new-password"></div>
       <div class="field"><label>비밀번호 확인</label><input name="pw2" type="password" required minlength="6" autocomplete="new-password"></div>
       <p class="login-err" id="joinErr"></p>
@@ -1327,10 +1332,10 @@ function loginView() {
     <img src="icon-192.png" alt="" width="72" height="72" style="border-radius:18px">
     <h1>${esc(CFG.appName)}</h1><p class="muted">${esc(CFG.company || "")} 업무공간</p>
     ${fb ? `<form data-form="login">
-      <div class="field"><label>아이디</label><input name="id" autocomplete="username" required></div>
+      <div class="field"><label>아이디</label><input name="id" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
       <div class="field"><label>비밀번호</label><input name="pw" type="password" autocomplete="current-password" required></div>
       <p class="login-err" id="loginErr"></p>
-      <button class="btn primary" style="width:100%;justify-content:center;padding:12px">로그인</button>
+      <button class="btn primary" id="loginBtn" style="width:100%;justify-content:center;padding:12px">로그인</button>
       <p class="muted" style="font-size:12.5px;margin:12px 0 0">업무일지와 같은 아이디·비밀번호로 로그인해요.</p>
     </form>` : ""}
     <button class="btn" style="width:100%;justify-content:center;margin-top:12px" data-act="demo">체험판으로 둘러보기</button>
@@ -1563,8 +1568,11 @@ const A = {
 
 const F = {
   login: async (f) => {
-    const err = $("#loginErr"); const btn = $("button", f); btn.disabled = true; err.textContent = "";
-    try { await FB.init(); await FB.login(f.id.value, f.pw.value); } catch (e) { err.textContent = e.message; btn.disabled = false; }
+    const err = $("#loginErr"); const btn = $("#loginBtn", f) || $("button", f); if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = "확인 중…"; err.textContent = "";
+    const back = (msg) => { err.textContent = msg; btn.disabled = false; btn.textContent = "로그인"; };
+    const t = setTimeout(() => { if (btn.disabled && !ME) back("연결이 늦어지고 있어요. 인터넷 연결을 확인하고 다시 눌러 주세요."); }, 20000);
+    try { await FB.init(); btn.textContent = "로그인 중…"; await FB.login(f.id.value, f.pw.value); } catch (e) { back(e.message || "로그인하지 못했어요."); } finally { clearTimeout(t); }
   },
   search: (f) => { ui.q = f.q.value; if (route().name !== "search") go("#/search"); else schedule(); },
   project: (f) => {
