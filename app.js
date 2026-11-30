@@ -1030,7 +1030,7 @@ function flowImportForm() {
       ${FLOW_PROJECTS.map(([n, , open, color], i) => { const dup = have.has(n); return `<div class="row" style="padding:7px 0;border-bottom:1px solid #f4efeb;${dup ? "opacity:.45" : ""}">
         <input type="checkbox" name="pick" value="${i}" ${dup ? "disabled" : "checked"}><span class="dot" style="background:${color}"></span>
         <span class="grow ellipsis" style="font-size:14px;font-weight:600">${esc(n)}${dup ? ' <span class="muted" style="font-weight:400">(이미 있음)</span>' : ""}</span>
-        <label class="row muted" style="font-size:12.5px;gap:4px;white-space:nowrap"><input type="checkbox" name="open${i}" ${open ? "checked" : ""}>공개</label></div>`; }).join("")}
+        <label class="row muted" style="font-size:12.5px;gap:4px;white-space:nowrap" title="직원 누구나 찾아서 참여할 수 있어요"><input type="checkbox" name="open${i}" ${open ? "checked" : ""}>회사 공개</label></div>`; }).join("")}
     </div>
     <div class="modal-foot"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">선택한 프로젝트 만들기</button></div>
   </form>`;
