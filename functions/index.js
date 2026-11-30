@@ -1,0 +1,100 @@
+// ─────────────────────────────────────────────
+// 꽃밥워크 푸시 알림 (Firebase Cloud Functions)
+// 새 글·댓글·채팅·전자결재가 생기면, 해당되는 사람들의 휴대폰·PC로 알림을 보내요.
+// 앱을 닫아 두어도 와요. (아이폰은 '홈 화면에 추가'한 앱에서만)
+// ─────────────────────────────────────────────
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { setGlobalOptions } = require("firebase-functions/v2");
+const admin = require("firebase-admin");
+
+admin.initializeApp();
+setGlobalOptions({ region: "asia-northeast3", maxInstances: 5 }); // 서울
+const db = admin.firestore();
+const APP = "https://goodbabstory.github.io/goodbab-work/";
+const KIND = { task: "업무", event: "일정" };
+
+async function userOf(uid) { const s = await db.doc("users/" + uid).get(); return s.exists ? s.data() : null; }
+async function nameOf(uid) { const u = await userOf(uid); return (u && (u.displayName || u.name)) || "누군가"; }
+const cut = (t, n) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
+
+// 받는 사람들의 기기(토큰)로 보내기. 더 이상 안 쓰는 기기는 지워요.
+async function send(uids, { title, body, tag, link }) {
+  uids = [...new Set(uids)].filter(Boolean);
+  const owner = {}; const tokens = [];
+  for (const uid of uids) {
+    const u = await userOf(uid); if (!u || u.active === false) continue;
+    const s = await db.doc("work_tokens/" + uid).get();
+    ((s.exists && s.data().list) || []).forEach((t) => { owner[t] = uid; tokens.push(t); });
+  }
+  console.log("push:", title, "|", body.split("\n")[0], "→", uids.length, "명,", tokens.length, "대", JSON.stringify(uids));
+  if (!tokens.length) return 0;
+  for (let i = 0; i < tokens.length; i += 500) {
+    const chunk = tokens.slice(i, i + 500);
+    const res = await admin.messaging().sendEachForMulticast({
+      tokens: chunk,
+      webpush: {
+        notification: { title, body, icon: APP + "icon-192.png", badge: APP + "icon-192.png", tag, renotify: true },
+        fcmOptions: { link },
+      },
+      data: { tag, link },
+    });
+    res.responses.forEach((r, j) => {
+      const code = (r.error && r.error.code) || "";
+      if (!r.success && /registration-token-not-registered|invalid-registration-token|invalid-argument/.test(code)) {
+        db.doc("work_tokens/" + owner[chunk[j]]).update({ list: admin.firestore.FieldValue.arrayRemove(chunk[j]) }).catch(() => {});
+      }
+    });
+  }
+  return tokens.length;
+}
+const projectOf = async (pid) => { const s = await db.doc("work_projects/" + pid).get(); return s.exists ? s.data() : null; };
+
+// 새 글·업무·일정
+exports.pushPost = onDocumentCreated("work_posts/{id}", async (e) => {
+  const x = e.data.data(); const p = await projectOf(x.projectId); if (!p) return;
+  const who = await nameOf(x.author);
+  await send((p.members || []).filter((u) => u !== x.author), {
+    title: p.name, body: `${who}님의 ${KIND[x.kind] || "글"} 등록\n${cut(x.title || x.body, 80)}`,
+    tag: "p_" + e.params.id, link: APP + "#/project/" + x.projectId,
+  });
+});
+
+// 새 댓글 (글 문서의 comments 배열에 추가된 것)
+exports.pushComment = onDocumentUpdated("work_posts/{id}", async (e) => {
+  const b = e.data.before.data(), a = e.data.after.data();
+  const old = new Set((b.comments || []).map((c) => c.id));
+  const added = (a.comments || []).filter((c) => !old.has(c.id)); if (!added.length) return;
+  const p = await projectOf(a.projectId); if (!p) return;
+  for (const c of added) {
+    const who = await nameOf(c.uid);
+    await send((p.members || []).filter((u) => u !== c.uid), {
+      title: p.name, body: `${who}님의 댓글 등록\n${cut(c.text, 80)}`, tag: "c_" + c.id, link: APP + "#/project/" + a.projectId,
+    });
+  }
+});
+
+// 채팅
+exports.pushChat = onDocumentCreated("work_msgs/{id}", async (e) => {
+  const m = e.data.data(); const who = await nameOf(m.uid); let to = []; let title = "";
+  if (m.kind === "proj") { const p = await projectOf(m.projectId); if (!p) return; to = p.members || []; title = `${p.name} 채팅`; }
+  else {
+    const us = await db.collection("users").where("active", "==", true).get();
+    us.forEach((d) => { const u = d.data(); if (u.role === "guest") return; if (m.sid === "every" || u.role === "admin" || u.role === "exec" || u.storeId === m.sid) to.push(d.id); });
+    title = "사업장 전체방";
+  }
+  await send(to.filter((u) => u !== m.uid), { title, body: `${who}: ${cut(m.text, 90)}`, tag: "m_" + (m.room || ""), link: APP + "#/chat" });
+});
+
+// 전자결재: 내 차례가 되면 결재자에게, 끝나면 기안자에게
+exports.pushApproval = onDocumentWritten("work_approvals/{id}", async (e) => {
+  const b = e.data.before.exists ? e.data.before.data() : null; const a = e.data.after.exists ? e.data.after.data() : null; if (!a) return;
+  const cur = (d) => (d && d.status === "pending" ? ((d.line || []).find((s) => s.status === "wait") || {}).uid : null);
+  const link = APP + "#/approval";
+  const nowTurn = cur(a);
+  if (nowTurn && nowTurn !== cur(b)) {
+    await send([nowTurn], { title: "전자결재 · 내 차례", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
+  }
+  if (b && b.status === "pending" && (a.status === "approved" || a.status === "rejected")) {
+    await send([a.author], { title: `전자결재 ${a.status === "approved" ? "승인" : "반려"}`, body: `${a.type} · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
+  }
+});

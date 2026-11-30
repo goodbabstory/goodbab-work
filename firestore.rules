@@ -136,8 +136,18 @@ service cloud.firestore {
     match /work_projects/{pid} {
       allow read: if active() && (me() in resource.data.members || isAdmin() || isExec() || (employee() && resource.data.open == true));
       allow create: if employee() && request.resource.data.owner == me() && me() in request.resource.data.members;
-      allow update: if (employee() && me() in resource.data.members)
-        || isAdmin()
+      allow update: if isAdmin()
+        // 프로젝트 관리자(만든 사람·지정된 관리자): 설정·구성원 관리 모두
+        || (employee() && (resource.data.owner == me() || me() in resource.data.get('managers', [])))
+        // 직원 구성원: 구성원 추가(빼기는 안 됨)·즐겨찾기·최근 글 시각만
+        || (employee() && me() in resource.data.members
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'fav', 'lastAt'])
+            && request.resource.data.members.hasAll(resource.data.members))
+        // 나가기: 나만 빠지기
+        || (active() && me() in resource.data.members
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'fav', 'managers'])
+            && request.resource.data.members.toSet() == resource.data.members.toSet().difference([me()].toSet())
+            && request.resource.data.get('managers', []).toSet() == resource.data.get('managers', []).toSet().difference([me()].toSet()))
         // 외부 구성원은 즐겨찾기·최근 글 시각만 바꿀 수 있어요
         || (active() && me() in resource.data.members && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fav', 'lastAt']))
         // 공개 프로젝트에 직원이 스스로 참여 (임원은 비공개도)
@@ -146,7 +156,7 @@ service cloud.firestore {
         || (authed() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', '_inv']) && onlyAddsMe()
             && get(invitePath(request.resource.data._inv)).data.projectId == pid
             && getAfter(invitePath(request.resource.data._inv)).data.usedBy == me());
-      allow delete: if employee() && (resource.data.owner == me() || isAdmin());
+      allow delete: if isAdmin() || (employee() && (resource.data.owner == me() || me() in resource.data.get('managers', [])));
     }
     match /work_posts/{id} {
       allow read: if memberOf(resource.data.projectId);
@@ -174,6 +184,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 앱을 닫아도 오는 알림(푸시)을 받을 기기 목록: 본인 것만
+    match /work_tokens/{uid} {
+      allow read, write: if active() && me() == uid;
+    }
     // 알림 읽음 표시: 본인 것만
     match /work_reads/{uid} {
       allow read, write: if active() && me() == uid;

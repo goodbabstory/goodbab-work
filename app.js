@@ -7,7 +7,7 @@
 // ─────────────────────────────────────────────
 (() => {
 "use strict";
-const CFG = window.WORK_CONFIG || {};
+const CFG = self.WORK_CONFIG || {};
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -385,6 +385,9 @@ const myWs = () => (isAdmin() ? ui.ws : ME.storeId || "none"); // "all" | 사업
 // 사업장으로 나뉘는 것(사업장 일정·전체방·매출)
 const wsOK = (sid) => { sid = sid || "hq"; return sid === "every" || (isAdmin() ? ui.ws === "all" || sid === ui.ws : sid === ME.storeId); };
 const isMember = (p) => !!p && (p.members || []).includes(ME.uid);
+// 프로젝트 관리자: 만든 사람 + 지정된 관리자 (회사 관리자 계정은 모든 프로젝트에서 관리자)
+const isMgrOf = (p, uid) => !!p && (p.owner === uid || (p.managers || []).includes(uid));
+const isManager = (p) => !!p && !isGuest() && (isMgrOf(p, ME.uid) || isRealAdmin());
 // 프로젝트는 사업장과 상관없이 구성원이 봐요. 결재는 기안자·결재자가 봐요.
 const SEE = {
   projects: (p) => isMember(p) || (p.open && !isGuest()) || isAdmin(),
@@ -474,7 +477,29 @@ function checkNew() {
   }
   NOTI.known = keys;
 }
+// ── 앱을 닫아도 오는 알림(푸시): 이 기기를 등록해 두면 서버(Cloud Functions)가 보내요 ──
+const PUSH = { on: false, token: null };
+async function enablePush(ask) {
+  if (MODE !== "fb" || !CFG.vapidKey || !("serviceWorker" in navigator) || !("Notification" in window)) return false;
+  try {
+    if (ask && Notification.permission === "default") await Notification.requestPermission();
+    if (Notification.permission !== "granted") return false;
+    if (!firebase.messaging) await FB.loadScript("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js");
+    if (!(await firebase.messaging.isSupported())) return false;
+    const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+    const token = await firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg });
+    if (!token) return false;
+    await FB.fs.doc("work_tokens/" + ME.uid).set({ list: firebase.firestore.FieldValue.arrayUnion(token), at: Date.now() }, { merge: true });
+    Object.assign(PUSH, { on: true, token }); schedule(); return true;
+  } catch (e) { console.warn("push", e); return false; }
+}
+async function disablePush() { // 로그아웃하면 이 기기로는 더 이상 안 와요
+  if (!PUSH.token || MODE !== "fb") return;
+  try { await FB.fs.doc("work_tokens/" + ME.uid).update({ list: firebase.firestore.FieldValue.arrayRemove(PUSH.token) }); } catch (e) { /* 무시 */ }
+  Object.assign(PUSH, { on: false, token: null });
+}
 function osNotify(it) {
+  if (PUSH.on) return; // 푸시가 켜져 있으면 서버가 보내는 알림으로 충분해요
   try {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     const p = D.projects[it.pid] || {}; const title = p.name || CFG.appName;
@@ -498,7 +523,7 @@ function notiPanel() {
       ${(NOTI.filter ? [] : appr).map((a) => `<a class="noti-it unread" href="#/approval" data-act="openAppr" data-id="${a.id}"><span class="avatar" style="background:#1aa37a">결재</span><div class="grow"><div class="t">전자결재 · 내 차례</div><div class="s"><b>${esc(uName(a.author))}</b>님의 ${esc(a.type)}</div><div class="x">${esc(a.title)}</div></div></a>`).join("")}
       ${list.slice(0, 80).map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" href="#/project/${it.pid}" data-act="openNoti" data-key="${it.key}" data-pid="${it.pid}" data-post="${it.postId}">${avatar(it.uid)}<div class="grow"><div class="t ellipsis">${esc((D.projects[it.pid] || {}).name || "")}</div><div class="s">${esc(uName(it.uid))}님의 ${it.what} 등록${it.mention ? ' <span class="chip accent" style="font-size:10.5px;padding:0 6px">나</span>' : ""}</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">${ago(it.at)}</span></a>`).join("") || (appr.length ? "" : `<div class="empty">${NOTI.tab === "unread" ? "새 알림이 없어요" : "알림이 없어요"}</div>`)}
     </div>
-    ${perm === "default" ? `<button class="btn sm" style="margin:8px 6px 4px;width:calc(100% - 12px);justify-content:center" data-act="osPerm">🔔 이 기기에서 알림창 받기</button>` : perm === "denied" ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">이 기기에서 알림창이 꺼져 있어요. 브라우저 설정에서 허용해 주세요.</p>` : ""}
+    ${perm === "default" || (perm === "granted" && CFG.vapidKey && MODE === "fb" && !PUSH.on) ? `<button class="btn sm" style="margin:8px 6px 4px;width:calc(100% - 12px);justify-content:center" data-act="osPerm">🔔 이 기기에서 알림 받기${CFG.vapidKey ? " (앱을 닫아도)" : ""}</button>` : perm === "denied" ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">이 기기에서 알림이 꺼져 있어요. 브라우저(또는 휴대폰) 설정에서 이 사이트 알림을 허용해 주세요.</p>` : PUSH.on ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">✅ 이 기기로 알림이 와요 (앱을 닫아도)</p>` : ""}
   </div>`;
 }
 const ago = (ts) => { const m = Math.floor((Date.now() - ts) / 60e3); if (m < 1) return "방금 전"; if (m < 60) return `${m}분 전`; const h = Math.floor(m / 60); if (h < 24) return `${h}시간 전`; const d = Math.floor(h / 24); return d < 7 ? `${d}일 전` : fmtDate(ymd(new Date(ts))); };
@@ -785,7 +810,7 @@ function projectView(pid) {
     <div class="proj-head"><span class="big-sq" style="background:${p.color}"></span>${member ? starBtn(p) : ""}
       <div class="grow" style="min-width:0"><h1>${esc(p.name)} <span class="chip ${p.open ? "good" : "gray"} hide-m" style="vertical-align:middle">${p.open ? "회사 공개" : "비공개"}</span></h1>${p.desc ? `<p class="proj-desc">${esc(p.desc)}</p>` : ""}</div>
       <button class="mstack hide-m" data-act="projMembers" data-id="${p.id}">${ms.slice(0, 3).map((u) => avatar(u, "sm")).join("")}${ms.length > 3 ? `<span class="muted" style="font-size:12px;margin-left:4px">+${ms.length - 3}</span>` : ""}<span style="display:grid;width:16px;margin-left:4px;color:var(--muted)">${ic("chev")}</span></button>
-      ${member && !isGuest() ? `<button class="btn primary" data-act="invite" data-id="${p.id}">${ic("plus")} 초대하기</button><button class="icon-btn" data-act="editProject" data-id="${p.id}" title="프로젝트 설정">${ic("more")}</button>` : ""}</div>
+      ${member && !isGuest() ? `<button class="btn primary" data-act="invite" data-id="${p.id}">${ic("plus")} 초대하기</button>${isManager(p) ? `<button class="icon-btn" data-act="editProject" data-id="${p.id}" title="프로젝트 설정 (프로젝트 관리자만)">${ic("more")}</button>` : ""}` : ""}</div>
     <div class="tabs">${tabs.filter(([k]) => member || k === "feed").map(([k, t]) => `<button class="${ui.projTab === k ? "on" : ""} ${k === "members" ? "hide-pc" : ""}" data-act="projTab" data-v="${k}">${t}${k === "tasks" ? ` <span class="muted">${posts.filter((x) => x.kind === "task").length}</span>` : k === "noti" && pn.filter((it) => !isRead(it)).length ? ` <span class="cnt-b">${pn.filter((it) => !isRead(it)).length}</span>` : ""}</button>`).join("")}</div>
     <div class="proj-layout"><div>${body}</div>
       <aside class="card member-panel hide-m"><div class="card-head"><h3>구성원 ${ms.length}</h3></div><div class="card-body">${memberList(p)}</div>
@@ -802,14 +827,16 @@ function feedRow(x) {
 function postModal(x) {
   return `<div class="modal-head"><h3 class="ellipsis">${esc((D.projects[x.projectId] || {}).name || "")}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body" id="post-modal">${postView(x)}</div>`;
 }
-function memberList(p) {
+function memberList(p, manage) {
   const ms = (p.members || []).map(user);
   const pend = isGuest() ? [] : Object.values(D.invites || {}).filter((v) => v.projectId === p.id && !v.used && v.expiresAt >= Date.now());
-  const one = (u) => `<div class="member">${avatar(u.uid)}<div class="grow"><div class="n">${esc(dn(u))}${u.uid === ME.uid ? " (나)" : ""} <span class="muted" style="font-weight:400;font-size:12.5px">${esc(u.role === "guest" ? "" : u.title || "")}</span></div><div class="r">${esc(u.role === "guest" ? u.title || "외부" : [CFG.company, u.dept || storeName(u.storeId)].filter(Boolean).join(" "))}</div></div>${u.uid !== ME.uid && isMember(p) ? `<button class="icon-btn" data-act="go" data-h="#/chat" data-room="${p.id}" title="채팅" style="color:var(--muted)">${ic("chat")}</button>` : ""}</div>`;
+  const mg = manage && isManager(p);
+  const tools = (u) => (mg && u.uid !== p.owner && u.uid !== ME.uid ? `<div class="row" style="gap:4px">${u.role !== "guest" ? `<button class="btn sm" data-act="toggleMgr" data-id="${p.id}" data-uid="${u.uid}">${isMgrOf(p, u.uid) ? "관리자 해제" : "관리자로"}</button>` : ""}<button class="btn sm danger" data-act="kickMember" data-id="${p.id}" data-uid="${u.uid}">내보내기</button></div>` : "");
+  const one = (u) => `<div class="member">${avatar(u.uid)}<div class="grow"><div class="n">${esc(dn(u))}${u.uid === ME.uid ? " (나)" : ""} <span class="muted" style="font-weight:400;font-size:12.5px">${esc(u.role === "guest" ? "" : u.title || "")}</span></div><div class="r">${esc(u.role === "guest" ? u.title || "외부" : [CFG.company, u.dept || storeName(u.storeId)].filter(Boolean).join(" "))}</div></div>${mg ? tools(u) : u.uid !== ME.uid && isMember(p) ? `<button class="icon-btn" data-act="go" data-h="#/chat" data-room="${p.id}" title="채팅" style="color:var(--muted)">${ic("chat")}</button>` : ""}</div>`;
   const grp = (t, list) => (list.length ? `<div class="mgrp">${t} <span class="muted">(${list.length})</span></div>${list.join("")}` : "");
-  return grp("프로젝트 관리자", ms.filter((u) => u.uid === p.owner).map(one))
-    + grp("임직원", ms.filter((u) => u.uid !== p.owner && u.role !== "guest").map(one))
-    + grp("외부인", [...ms.filter((u) => u.uid !== p.owner && u.role === "guest").map(one), ...pend.map((v) => `<div class="member" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="n">${esc(v.displayName)} <span class="chip gray" style="font-size:11px">초대 중</span></div><div class="r">${esc(v.title || "외부")}</div></div></div>`)]);
+  return grp("프로젝트 관리자", ms.filter((u) => isMgrOf(p, u.uid)).map(one))
+    + grp("임직원", ms.filter((u) => !isMgrOf(p, u.uid) && u.role !== "guest").map(one))
+    + grp("외부인", [...ms.filter((u) => !isMgrOf(p, u.uid) && u.role === "guest").map(one), ...pend.map((v) => `<div class="member" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="n">${esc(v.displayName)} <span class="chip gray" style="font-size:11px">초대 중</span></div><div class="r">${esc(v.title || "외부")}</div></div></div>`)]);
 }
 function composerView(p) {
   const t = ui.compose; const dr = ui.draft;
@@ -1224,7 +1251,7 @@ function projectForm(p) {
       <div class="field"><label class="row" style="color:var(--ink);font-weight:600"><input type="checkbox" name="open" ${p.open ? "checked" : ""}> 회사 공개 (구성원이 아니어도 찾아서 참여할 수 있어요)</label></div>
       ${isNew ? `<div class="field"><label>구성원 (이 사람들만 볼 수 있어요)</label>${userChecks("members", p.members, [ME.uid], "every")}</div>` : ""}
     </div>
-    <div class="modal-foot">${!isNew && (p.owner === ME.uid || isAdmin()) ? `<button type="button" class="btn danger" data-act="delProject" data-id="${p.id}" style="margin-right:auto">삭제</button>` : ""}${!isNew ? `<button type="button" class="btn" data-act="leaveProject" data-id="${p.id}">나가기</button>` : ""}<button class="btn primary">${isNew ? "만들기" : "저장"}</button></div>
+    <div class="modal-foot">${!isNew && isManager(p) ? `<button type="button" class="btn danger" data-act="delProject" data-id="${p.id}" style="margin-right:auto">삭제</button>` : ""}${!isNew ? `<button type="button" class="btn" data-act="leaveProject" data-id="${p.id}">나가기</button>` : ""}<button class="btn primary">${isNew ? "만들기" : "저장"}</button></div>
   </form>`;
 }
 function eventForm(e) {
@@ -1274,20 +1301,26 @@ const A = {
   readAll: () => { markAllRead(); NOTI.pill = 0; schedule(); },
   openNoti: (el, ev) => { ev.preventDefault(); markRead([el.dataset.key]); ui.pop = null; NOTI.pill = 0; ui.projTab = "feed"; ui.scrollPost = el.dataset.post; go("#/project/" + el.dataset.pid); schedule(); },
   pillClick: () => { NOTI.pill = 0; ui.pop = "notif"; NOTI.tab = "unread"; schedule(); },
-  osPerm: async () => { try { const r = await Notification.requestPermission(); toast(r === "granted" ? "이제 새 글이 오면 알림창으로 알려 드려요" : "알림창을 허용하지 않았어요"); } catch (e) { toast("이 기기는 알림창을 지원하지 않아요"); } schedule(); },
+  osPerm: async () => {
+    try {
+      if (CFG.vapidKey && MODE === "fb") { const ok = await enablePush(true); toast(ok ? "이제 앱을 닫아도 새 글·댓글·채팅·결재 알림이 와요" : Notification.permission === "denied" ? "알림을 허용하지 않았어요" : /iPhone|iPad/.test(navigator.userAgent) ? "아이폰은 '홈 화면에 추가'한 앱에서 알림을 켤 수 있어요" : "이 기기는 앱을 닫았을 때 알림을 지원하지 않아요"); }
+      else { const r = await Notification.requestPermission(); toast(r === "granted" ? "이제 새 글이 오면 알림창으로 알려 드려요" : "알림창을 허용하지 않았어요"); }
+    } catch (e) { toast("이 기기는 알림을 지원하지 않아요"); }
+    schedule();
+  },
   pop: (el) => { if (el.dataset.pop === "notif") NOTI.pill = 0; ui.pop = ui.pop === el.dataset.pop ? null : el.dataset.pop; schedule(); },
   switchUser: (el) => { ui.pop = null; Demo.switchUser(el.dataset.uid); toast(`${uName(el.dataset.uid)}님으로 보는 중`); },
   resetDemo: () => { if (confirm("체험판 데이터를 처음 상태로 되돌릴까요?")) { ui.pop = null; Demo.reset(); } },
   demo: () => { MODE = "demo"; Demo.start(); schedule(); },
-  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 }); if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
+  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; await disablePush(); Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 }); if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
   newProject: (el, ev) => { ev.preventDefault(); openModal(projectForm()); },
   editProject: (el) => openModal(projectForm(D.projects[el.dataset.id])),
   fav: (el) => { const p = D.projects[el.dataset.id]; const f = new Set(p.fav || []); f.has(ME.uid) ? f.delete(ME.uid) : f.add(ME.uid); Store.patch("projects", p.id, { fav: [...f] }); },
   joinProject: (el) => { const p = D.projects[el.dataset.id]; Store.patch("projects", p.id, { members: [...new Set([...(p.members || []), ME.uid])] }); toast("프로젝트에 참여했어요"); },
-  leaveProject: (el) => { const p = D.projects[el.dataset.id]; if (!confirm("이 프로젝트에서 나갈까요?")) return; Store.patch("projects", p.id, { members: (p.members || []).filter((u) => u !== ME.uid), fav: (p.fav || []).filter((u) => u !== ME.uid) }); closeModal(); go("#/projects"); },
+  leaveProject: (el) => { const p = D.projects[el.dataset.id]; if (!confirm("이 프로젝트에서 나갈까요?")) return; Store.patch("projects", p.id, { members: (p.members || []).filter((u) => u !== ME.uid), fav: (p.fav || []).filter((u) => u !== ME.uid), ...((p.managers || []).includes(ME.uid) ? { managers: p.managers.filter((u) => u !== ME.uid) } : {}) }); closeModal(); go("#/projects"); },
   delProject: (el) => { if (!confirm("프로젝트를 삭제할까요? 글은 복구할 수 없어요.")) return; const id = el.dataset.id; projPosts(id).forEach((x) => Store.del("posts", x.id)); Store.del("projects", id); closeModal(); go("#/projects"); },
   invite: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 초대</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div>
-    <form data-form="invite" data-id="${p.id}"><div class="modal-body"><div class="field"><label>직원 (눌러서 고르면 이 프로젝트를 볼 수 있어요)</label>${userChecks("members", p.members || [], [ME.uid], "every")}</div></div><div class="modal-foot"><button class="btn primary">구성원 저장</button></div></form>
+    <form data-form="invite" data-id="${p.id}"><div class="modal-body"><div class="field"><label>직원 (눌러서 고르면 이 프로젝트를 볼 수 있어요)</label>${userChecks("members", p.members || [], isManager(p) ? [ME.uid] : p.members || [], "every")}${isManager(p) ? "" : '<p class="muted" style="font-size:12px;margin:6px 0 0">구성원을 빼는 것은 프로젝트 관리자만 할 수 있어요.</p>'}</div></div><div class="modal-foot"><button class="btn primary">구성원 저장</button></div></form>
     <form data-form="guestInvite" data-id="${p.id}" style="border-top:1px solid var(--line)"><div class="modal-body"><div class="field" style="margin-bottom:6px"><label>외부인 초대 (거래처·협력사)</label><p class="muted" style="margin:0;font-size:13px">초대 링크를 보내면 아이디·비밀번호를 정해 가입하고, <b>이 프로젝트만</b> 볼 수 있어요.</p></div>
       <div class="grid2"><div class="field"><label>이름</label><input name="displayName" required placeholder="예: 김거래"></div><div class="field"><label>회사</label><input name="title" placeholder="예: 프리키컴퍼니"></div></div></div>
       <div class="modal-foot"><button class="btn">초대 링크 만들기</button></div></form>`); },
@@ -1295,7 +1328,9 @@ const A = {
   feedView: (el) => { ui.feedView = el.dataset.v; schedule(); },
   feedFilter: (el) => { ui.feedFilter = el.value; schedule(); },
   openPost: (el) => { const x = D.posts[el.dataset.id]; if (!x) return; ui.modalPost = x.id; ui.openComments[x.id] = true; openModal(postModal(x)); markRead(["p_" + x.id, ...(x.comments || []).map((c) => "c_" + c.id)]); },
-  projMembers: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 ${(p.members || []).length}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body">${memberList(p)}</div><div class="modal-foot">${isGuest() ? "" : `<button class="btn primary" data-act="invite" data-id="${p.id}">초대하기</button>`}</div>`); },
+  toggleMgr: (el) => { const p = D.projects[el.dataset.id]; const u = el.dataset.uid; const m = new Set(p.managers || []); m.has(u) ? m.delete(u) : m.add(u); Store.patch("projects", p.id, { managers: [...m] }); p.managers = [...m]; A.projMembers(el); },
+  kickMember: (el) => { const p = D.projects[el.dataset.id]; const u = el.dataset.uid; if (!confirm(`${uName(u)}님을 이 프로젝트에서 내보낼까요?`)) return; const members = (p.members || []).filter((x) => x !== u); Store.patch("projects", p.id, { members, managers: (p.managers || []).filter((x) => x !== u), fav: (p.fav || []).filter((x) => x !== u) }); Object.assign(p, { members }); A.projMembers(el); },
+  projMembers: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 ${(p.members || []).length}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body">${memberList(p, true)}</div><div class="modal-foot">${isGuest() ? "" : `<button class="btn primary" data-act="invite" data-id="${p.id}">초대하기</button>`}</div>`); },
   projTab: (el) => { ui.projTab = el.dataset.v; schedule(); },
   compose: (el) => { ui.compose = el.dataset.v; schedule(); },
   taskStatus: (el) => Store.patch("posts", el.dataset.id, { status: el.dataset.v || el.value }),
@@ -1362,7 +1397,14 @@ const F = {
     else { const nid = rid(); Store.put("projects", nid, { ...data, members: [...new Set([ME.uid, ...fd.getAll("members")])], fav: [], owner: ME.uid, createdAt: Date.now(), lastAt: Date.now() }); go("#/project/" + nid); ui.projTab = "feed"; }
     closeModal();
   },
-  invite: (f) => { const fd = new FormData(f); const p = D.projects[f.dataset.id]; Store.patch("projects", p.id, { members: [...new Set([...(p.members || []).filter((u) => !D.users[u]), ME.uid, ...fd.getAll("members")])] }); closeModal(); toast("참여자를 저장했어요"); },
+  invite: (f) => {
+    const fd = new FormData(f); const p = D.projects[f.dataset.id]; const picked = fd.getAll("members");
+    // 관리자: 고른 대로 (외부인·명단에 없는 계정은 유지) / 일반 구성원: 추가만
+    const keep = isManager(p) ? (p.members || []).filter((u) => !D.users[u] || D.users[u].role === "guest") : p.members || [];
+    const members = [...new Set([...keep, ME.uid, ...picked])];
+    const patch = { members }; if (isManager(p)) patch.managers = (p.managers || []).filter((u) => members.includes(u));
+    Store.patch("projects", p.id, patch); closeModal(); toast("구성원을 저장했어요");
+  },
   post: (f) => {
     const fd = new FormData(f); const k = ui.compose; const title = (fd.get("title") || "").trim(); const body = (fd.get("body") || "").trim();
     if (k === "post" && !title && !body) return toast("내용을 적어 주세요");
@@ -1449,6 +1491,7 @@ async function onUser(u) {
     ME = { ...d, uid: u.uid, id: u.uid }; MODE = "fb"; D.users = { [u.uid]: ME }; D.allUsers = { [u.uid]: ME };
     COLLS.forEach((c) => { D[c] = {}; }); D.sales = {}; D.invites = {};
     FB.listen(); schedule();
+    if ("Notification" in window && Notification.permission === "granted") enablePush(false); // 이미 허용한 기기는 다시 연결
     if (d.mustChangePw) toast("업무일지에서 비밀번호를 먼저 바꿔 주세요.");
   } catch (e) { await FB.auth.signOut(); ME = null; render(); const err = $("#loginErr"); if (err) err.textContent = e.message || "로그인하지 못했어요."; }
 }
