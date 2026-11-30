@@ -77,12 +77,18 @@ exports.pushComment = onDocumentUpdated("work_posts/{id}", async (e) => {
 exports.pushChat = onDocumentCreated("work_msgs/{id}", async (e) => {
   const m = e.data.data(); const who = await nameOf(m.uid); let to = []; let title = "";
   if (m.kind === "proj") { const p = await projectOf(m.projectId); if (!p) return; to = p.members || []; title = `${p.name} 채팅`; }
+  else if (m.kind === "room") {
+    const rs = await db.doc("work_rooms/" + m.roomId).get(); if (!rs.exists) return; const r = rs.data(); to = r.members || [];
+    title = r.name || (to.length <= 2 ? who : (await Promise.all(to.filter((u) => u !== m.uid).slice(0, 3).map(nameOf))).join(", "));
+  }
   else {
     const us = await db.collection("users").where("active", "==", true).get();
     us.forEach((d) => { const u = d.data(); if (u.role === "guest") return; if (m.sid === "every" || u.role === "admin" || u.role === "exec" || u.storeId === m.sid) to.push(d.id); });
     title = "사업장 전체방";
   }
-  await send(to.filter((u) => u !== m.uid), { title, body: `${who}: ${cut(m.text, 90)}`, tag: "m_" + (m.room || ""), link: APP + "#/chat" });
+  const mentioned = (await Promise.all(to.map(async (u) => { const x = await userOf(u); return x && [x.displayName, x.name].filter(Boolean).some((n) => String(m.text).includes("@" + n)) ? u : null; }))).filter(Boolean);
+  await send(to.filter((u) => u !== m.uid && !mentioned.includes(u)), { title, body: `${who}: ${cut(m.text, 90)}`, tag: "m_" + (m.room || ""), link: APP + "#/chat" });
+  if (mentioned.length) await send(mentioned.filter((u) => u !== m.uid), { title: `${title} · 나를 언급`, body: `${who}: ${cut(m.text, 90)}`, tag: "m_" + (m.room || ""), link: APP + "#/chat" });
 });
 
 // 전자결재: 내 차례가 되면 결재자에게, 끝나면 기안자에게

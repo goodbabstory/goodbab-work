@@ -72,8 +72,8 @@ const STATUS_CHIP = { 요청: "gray", 진행: "accent", 완료: "good", 보류: 
 // ─────────────────────────────────────────────
 // 데이터: 화면은 항상 D(메모리)만 보고 그려요. 저장은 Store가 맡아요.
 // ─────────────────────────────────────────────
-const COLLS = ["projects", "posts", "events", "approvals", "msgs"];
-const D = { users: {}, allUsers: {}, projects: {}, posts: {}, events: {}, approvals: {}, msgs: {}, sales: {}, invites: {} };
+const COLLS = ["projects", "posts", "events", "approvals", "msgs", "rooms"];
+const D = { rooms: {}, users: {}, allUsers: {}, projects: {}, posts: {}, events: {}, approvals: {}, msgs: {}, sales: {}, invites: {} };
 let ME = null; // { uid, name, role, storeId }
 let MODE = null; // "fb" | "demo"
 let authReady = !CFG.firebase; // Firebase 로그인 상태를 확인하기 전에는 로그인 화면을 띄우지 않아요
@@ -103,6 +103,7 @@ const Demo = {
     try { saved = JSON.parse(localStorage.getItem(this.key) || "null"); } catch (e) { /* 무시 */ }
     Object.assign(D, saved || seed());
     D.invites = D.invites || {}; if (!Object.keys(D.allUsers || {}).length) D.allUsers = { ...D.users };
+    D.rooms = D.rooms || {};
     let me = null;
     try { me = localStorage.getItem(this.key + "-me"); } catch (e) { /* 무시 */ }
     ME = D.users[me] || D.users.u2; this.loadReads();
@@ -201,6 +202,10 @@ const FB = {
       this.projSubs[pid].forEach((u) => u()); delete this.projSubs[pid];
       if (this.parts.posts) delete this.parts.posts[pid]; if (this.parts.msgs) delete this.parts.msgs["p:" + pid]; this.merge("posts"); this.merge("msgs");
     }
+    // 1:1·여러 명 대화방 메시지
+    const rs = new Set(Object.values(D.rooms).filter((r) => (r.members || []).includes(ME.uid)).map((r) => "r:" + r.id));
+    for (const k in this.projSubs) if (k.startsWith("r:") && !rs.has(k)) { this.projSubs[k].forEach((u) => u()); delete this.projSubs[k]; if (this.parts.msgs) delete this.parts.msgs[k]; this.merge("msgs"); }
+    rs.forEach((k) => { if (!this.projSubs[k]) this.projSubs[k] = [this.sub("msgs", k, this.col("msgs").where("kind", "==", "room").where("roomId", "==", k.slice(2)))]; });
     mine.forEach((pid) => { if (!this.projSubs[pid]) this.projSubs[pid] = [this.sub("posts", pid, this.col("posts").where("projectId", "==", pid)), this.sub("msgs", "p:" + pid, this.col("msgs").where("kind", "==", "proj").where("projectId", "==", pid))]; });
   },
   listen() {
@@ -213,6 +218,7 @@ const FB = {
     const rref = this.fs.doc("work_reads/" + uid);
     this.unsubs.push(rref.onSnapshot((d) => { if (!d.exists) { const v = { allAt: Date.now(), r: {} }; NOTI.reads = v; rref.set(v).catch(() => {}); } else NOTI.reads = d.data(); schedule(); }, () => { NOTI.reads = { allAt: Date.now(), r: {} }; schedule(); }));
     setTimeout(() => { NOTI.ready = true; }, 4000);
+    add("rooms", "mine", this.col("rooms").where("members", "array-contains", uid), sync);
     if (ME.role === "guest") { // 외부(거래처): 초대받은 프로젝트만
       add("projects", "mine", this.col("projects").where("members", "array-contains", uid), sync);
       this.listenUsers(); return;
@@ -332,6 +338,10 @@ function seed() {
   };
   const msgs = {};
   const m = (room, uid, text, agoMin) => { const id = "m" + Object.keys(msgs).length; msgs[id] = { id, room, ...(room.startsWith("all:") ? { kind: "ws", sid: room.slice(4) } : { kind: "proj", projectId: room }), uid, text, at: now - agoMin * 60e3 }; };
+  const rooms = { r1: { id: "r1", members: ["u1", "u2", "u4", "u5"], name: "", createdBy: "u1", at: now - 3 * 864e5, lastAt: now - 2 * 864e5, lastText: "", lastUid: "" } };
+  const rm = (rid, uid, text, agoMin) => { const id = "m" + Object.keys(msgs).length; msgs[id] = { id, room: "r:" + rid, kind: "room", roomId: rid, uid, text, at: now - agoMin * 60e3 }; };
+  rm("r1", "u4", "아침에 출발이 늦었어요. 인사동 들러서 올라가서 조금 늦어요.", 2 * 1440);
+  rm("r1", "u1", "네 천천히 오세요 😊", 2 * 1440 - 5);
   m("all:hq", "u1", "오늘도 다들 수고 많으셨어요 😊", 200);
   m("all:bojagi", "u4", "북촌 오늘 단체손님 있어서 조금 바빴습니다!", 150);
   m("all:hq", "u2", "매출 확인했어요. 고생하셨습니다 👏", 140);
@@ -348,7 +358,7 @@ function seed() {
     });
   }
   Object.values(approvals).forEach((a) => { a.approvers = a.line.map((l) => l.uid); });
-  return { users, projects, posts, events, approvals, msgs, sales };
+  return { users, projects, posts, events, approvals, msgs, sales, rooms };
 }
 
 // ─────────────────────────────────────────────
@@ -394,7 +404,8 @@ const SEE = {
   posts: (x) => isMember(D.projects[x.projectId]),
   events: (e) => (e.scope === "personal" ? e.owner === ME.uid : wsOK(e.sid)),
   approvals: (a) => isAdmin() || a.author === ME.uid || (a.line || []).some((l) => l.uid === ME.uid),
-  msgs: (m) => (m.projectId ? isMember(D.projects[m.projectId]) : wsOK(m.sid)),
+  msgs: (m) => (m.kind === "room" ? !!D.rooms[m.roomId] && (D.rooms[m.roomId].members || []).includes(ME.uid) : m.projectId ? isMember(D.projects[m.projectId]) : wsOK(m.sid)),
+  rooms: (r) => (r.members || []).includes(ME.uid),
 };
 const vis = (c) => Object.values(D[c]).filter(SEE[c]);
 const canJoin = (u, sid) => sid === "every" || u.role !== "staff" || u.storeId === sid;
@@ -456,11 +467,12 @@ function notiItems() {
     if (x.author !== ME.uid && x.at > since) items.push({ key: "p_" + x.id, at: x.at, uid: x.author, pid: x.projectId, postId: x.id, what: x.kind === "task" ? "업무" : x.kind === "event" ? "일정" : "글", text: x.title || x.body || "", mine: false, mention: mentionsMe(`${x.title} ${x.body}`) || (x.kind === "task" && x.assignee === ME.uid) });
     (x.comments || []).forEach((c) => { if (c.uid !== ME.uid && c.at > since) items.push({ key: "c_" + c.id, at: c.at, uid: c.uid, pid: x.projectId, postId: x.id, what: "댓글", text: c.text, mine: x.author === ME.uid, mention: mentionsMe(c.text) }); });
   });
+  vis("msgs").forEach((m) => { if (m.uid !== ME.uid && m.at > since && mentionsMe(m.text)) items.push({ key: "m_" + m.id, at: m.at, uid: m.uid, pid: m.projectId || "", room: m.room, what: "채팅 멘션", text: m.text, mine: false, mention: true }); });
   return items.sort((a, b) => b.at - a.at);
 }
 const isRead = (it) => !NOTI.reads || it.at <= (NOTI.reads.allAt || 0) || !!(NOTI.reads.r || {})[it.key];
 const unreadItems = () => notiItems().filter((it) => !isRead(it));
-const unreadByProject = () => { const m = {}; unreadItems().forEach((it) => { m[it.pid] = (m[it.pid] || 0) + 1; }); return m; };
+const unreadByProject = () => { const m = {}; unreadItems().forEach((it) => { if (it.pid && !it.room) m[it.pid] = (m[it.pid] || 0) + 1; }); return m; };
 function markRead(keys) {
   keys = keys.filter((k) => !(NOTI.reads.r || {})[k]); if (!keys.length) return;
   const now = Date.now(); NOTI.reads.r = { ...(NOTI.reads.r || {}) }; keys.forEach((k) => { NOTI.reads.r[k] = now; });
@@ -550,7 +562,7 @@ function notiPanel() {
     <div class="row" style="gap:6px;padding:0 6px 8px;flex-wrap:wrap">${[["mention", "나를 언급"], ["mine", "내 게시물"]].map(([k, l]) => `<button class="chip ${NOTI.filter === k ? "accent" : ""}" style="cursor:pointer" data-act="notiFilter" data-v="${k}">${l}</button>`).join("")}</div>
     <div class="noti-list">
       ${(NOTI.filter ? [] : appr).map((a) => `<a class="noti-it unread" href="#/approval" data-act="openAppr" data-id="${a.id}"><span class="avatar" style="background:#1aa37a">결재</span><div class="grow"><div class="t">전자결재 · 내 차례</div><div class="s"><b>${esc(uName(a.author))}</b>님의 ${esc(a.type)}</div><div class="x">${esc(a.title)}</div></div></a>`).join("")}
-      ${list.slice(0, 80).map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" href="#/project/${it.pid}" data-act="openNoti" data-key="${it.key}" data-pid="${it.pid}" data-post="${it.postId}">${avatar(it.uid)}<div class="grow"><div class="t ellipsis">${esc((D.projects[it.pid] || {}).name || "")}</div><div class="s">${esc(uName(it.uid))}님의 ${it.what} 등록${it.mention ? ' <span class="chip accent" style="font-size:10.5px;padding:0 6px">나</span>' : ""}</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">${ago(it.at)}</span></a>`).join("") || (appr.length ? "" : `<div class="empty">${NOTI.tab === "unread" ? "새 알림이 없어요" : "알림이 없어요"}</div>`)}
+      ${list.slice(0, 80).map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" href="#/project/${it.pid}" data-act="openNoti" data-key="${it.key}" data-pid="${it.pid}" data-post="${it.postId || ""}" data-room="${esc(it.room || "")}">${avatar(it.uid)}<div class="grow"><div class="t ellipsis">${esc(it.room ? roomName(it.room) : (D.projects[it.pid] || {}).name || "")}</div><div class="s">${esc(uName(it.uid))}${it.room ? "님이 채팅에서 언급했어요" : `님의 ${it.what} 등록`}${it.mention ? ' <span class="chip accent" style="font-size:10.5px;padding:0 6px">나</span>' : ""}</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">${ago(it.at)}</span></a>`).join("") || (appr.length ? "" : `<div class="empty">${NOTI.tab === "unread" ? "새 알림이 없어요" : "알림이 없어요"}</div>`)}
     </div>
     ${perm === "default" || (perm === "granted" && CFG.vapidKey && MODE === "fb" && !PUSH.on) ? `<button class="btn sm" style="margin:8px 6px 4px;width:calc(100% - 12px);justify-content:center" data-act="osPerm">🔔 이 기기에서 알림 받기${CFG.vapidKey ? " (앱을 닫아도)" : ""}</button>` : perm === "denied" ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">이 기기에서 알림이 꺼져 있어요. 브라우저(또는 휴대폰) 설정에서 이 사이트 알림을 허용해 주세요.</p>` : PUSH.on ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">✅ 이 기기로 알림이 와요 (앱을 닫아도)</p>` : ""}
   </div>`;
@@ -561,6 +573,7 @@ function render() {
   if (ME && NOTI.reads) {
     // 프로젝트를 열어 보면 그 프로젝트 알림은 읽음
     const rr = route(); if (rr.name === "project" && isMember(D.projects[rr.id])) markRead(unreadItems().filter((it) => it.pid === rr.id).map((it) => it.key));
+    if (rr.name === "chat" && ui.room && !document.hidden) markChatSeen(ui.room);
     checkNew();
   }
   if (!ME) { app.innerHTML = route().name === "join" ? joinView(route().id) : authReady ? loginView() : '<div class="boot">불러오는 중…</div>'; return; }
@@ -599,12 +612,13 @@ function shell(r) {
   const mTitle = proj ? proj.name : r.name === "chat" && ui.room && isMobile() ? roomName(ui.room) : TITLES[r.name] || CFG.appName;
   const mBack = !!proj || (r.name === "chat" && ui.room && isMobile());
   const nav = isGuest() ? NAV.filter((n) => ["projects", "chat"].includes(n.k)) : NAV;
-  const mnav = isGuest() ? [NAV[1], NAV[5], { k: "more", t: "더보기", i: "more", h: "#/more" }] : [NAV[0], NAV[1], NAV[2], NAV[3], { k: "more", t: "더보기", i: "more", h: "#/more" }];
+  const mnav = isGuest() ? [NAV[1], NAV[5], { k: "more", t: "더보기", i: "more", h: "#/more" }] : [NAV[0], NAV[1], NAV[5], NAV[2], { k: "more", t: "더보기", i: "more", h: "#/more" }];
+  const chatN = NOTI.reads ? chatUnreadTotal() : 0;
   return `
   <div class="shell ${ui.sideOpen ? "" : "side-closed"}">
     <nav class="rail">
       <a class="rail-logo" href="#/" title="${esc(CFG.appName)}"><img src="icon-192.png" alt=""></a>
-      ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : n.k === "projects" && unreadN ? `<span class="badge" style="top:4px;right:8px">${unreadN > 99 ? "99+" : unreadN}</span>` : ""}</a>`).join("")}
+      ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : n.k === "projects" && unreadN ? `<span class="badge" style="top:4px;right:8px">${unreadN > 99 ? "99+" : unreadN}</span>` : n.k === "chat" && chatN ? `<span class="badge" style="top:4px;right:8px">${chatN > 99 ? "99+" : chatN}</span>` : ""}</a>`).join("")}
       ${isGuest() ? "" : worklogLink("", `${ic("book")}<span>업무일지</span>`)}
       <span class="spacer"></span>
       <a href="#/" data-act="logout" title="로그아웃">${ic("out")}<span>로그아웃</span></a>
@@ -630,7 +644,7 @@ function shell(r) {
     </div>
   </div>
   <nav class="mnav" style="grid-template-columns:repeat(${mnav.length},1fr)">
-    ${mnav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r) || (n.k === "more" && ["approval", "chat", "tasks", "more"].includes(r.name) ? "on" : "")}">${ic(n.i)}<span>${n.t}</span>${n.k === "more" && apprCount ? `<span class="badge">${apprCount}</span>` : ""}</a>`).join("")}
+    ${mnav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r) || (n.k === "more" && ["approval", "tasks", "more", "calendar", "admin"].includes(r.name) ? "on" : "")}">${ic(n.i)}<span>${n.t}</span>${n.k === "more" && apprCount ? `<span class="badge">${apprCount}</span>` : n.k === "chat" && chatN ? `<span class="badge">${chatN > 99 ? "99+" : chatN}</span>` : n.k === "projects" && unreadN ? `<span class="badge">${unreadN > 99 ? "99+" : unreadN}</span>` : ""}</a>`).join("")}
   </nav>`;
 }
 
@@ -878,7 +892,7 @@ function composerView(p) {
     <div class="composer-types">${[["post", "text", "글"], ["task", "task", "업무"], ["event", "cal", "일정"]].map(([k, i, l]) => `<button type="button" class="${t === k ? "on" : ""}" data-act="compose" data-v="${k}">${ic(i)} ${l}</button>`).join("")}</div>
     <div class="composer-body">
       <input class="ttl" id="d-title" data-bind="title" name="title" placeholder="${t === "post" ? "제목 (선택)" : t === "task" ? "업무 제목" : "일정 제목"}" value="${esc(dr.title || "")}" autocomplete="off">
-      <textarea id="d-body" data-bind="body" name="body" rows="3" placeholder="${t === "post" ? "여기에 내용을 작성해 주세요" : "내용 (선택)"}">${esc(dr.body || "")}</textarea>
+      <textarea id="d-body" data-bind="body" data-mention name="body" rows="3" placeholder="${t === "post" ? "여기에 내용을 작성해 주세요" : "내용 (선택)"}">${esc(dr.body || "")}</textarea>
       ${t === "task" ? `<div class="composer-extra"><select class="input" id="d-assignee" data-bind="assignee" name="assignee"><option value="">담당자 선택</option>${memberOpts}</select><label class="row muted" style="font-size:13px">마감일 <input class="input" type="date" id="d-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label></div>` : ""}
       ${t === "event" ? `<div class="composer-extra"><input class="input" type="date" id="d-date" data-bind="date" name="date" value="${esc(dr.date || TODAY())}" required><input class="input" type="time" id="d-time" data-bind="time" name="time" value="${esc(dr.time || "")}"></div>` : ""}
     </div>
@@ -899,10 +913,10 @@ function postView(x) {
   }
   return `<article class="card post" id="post-${x.id}">
     <div class="post-top">${avatar(x.author)}<div class="grow"><div class="who">${esc(uName(x.author))}</div><div class="when">${fmtTime(x.at)}</div></div>${x.pinned ? `<span class="chip warn">📌 고정</span>` : ""}${kindChip(x)}</div>
-    ${x.title ? `<h3>${esc(x.title)}</h3>` : ""}${x.body ? `<div class="body">${linkify(esc(x.body))}</div>` : ""}${filesView(x.files)}${meta}
+    ${x.title ? `<h3>${esc(x.title)}</h3>` : ""}${x.body ? `<div class="body">${fmtText(x.body)}</div>` : ""}${filesView(x.files)}${meta}
     <div class="post-actions"><button data-act="toggleComments" data-id="${x.id}">💬 댓글 ${cs.length}</button><button data-act="pinPost" data-id="${x.id}">${x.pinned ? "고정 해제" : "📌 상단고정"}</button>${canEdit ? `<button data-act="delPost" data-id="${x.id}" style="margin-left:auto">삭제</button>` : ""}</div>
-    ${`<div class="comments" ${open ? "" : "hidden"}>${cs.map((c) => `<div class="comment">${avatar(c.uid, "sm")}<div class="grow"><b>${esc(uName(c.uid))}</b><span>${linkify(esc(c.text))}</span><div class="muted" style="font-size:11.5px">${fmtTime(c.at)}</div></div>${c.uid === ME.uid ? `<button class="link" style="color:var(--muted);font-weight:400" data-act="delComment" data-id="${x.id}" data-cid="${c.id}">삭제</button>` : ""}</div>`).join("")}
-      <form class="comment-form" data-form="comment" data-id="${x.id}"><input id="cm-${x.id}" name="text" placeholder="댓글을 입력하세요" autocomplete="off"><button class="btn sm">등록</button></form></div>`}
+    ${`<div class="comments" ${open ? "" : "hidden"}>${cs.map((c) => `<div class="comment">${avatar(c.uid, "sm")}<div class="grow"><b>${esc(uName(c.uid))}</b><span>${fmtText(c.text)}</span><div class="muted" style="font-size:11.5px">${fmtTime(c.at)}</div></div>${c.uid === ME.uid ? `<button class="link" style="color:var(--muted);font-weight:400" data-act="delComment" data-id="${x.id}" data-cid="${c.id}">삭제</button>` : ""}</div>`).join("")}
+      <form class="comment-form" data-form="comment" data-id="${x.id}"><input id="cm-${x.id}" name="text" placeholder="댓글을 입력하세요 (@로 멘션)" autocomplete="off" data-mention data-pid="${x.projectId}"><button class="btn sm">등록</button></form></div>`}
   </article>`;
 }
 const linkify = (s) => s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline">$1</a>');
@@ -1040,22 +1054,84 @@ function apprModal(a) {
 }
 
 // ── 채팅 ──
-const roomName = (id) => (id.startsWith("all:") ? `${wsName(id.slice(4))} 전체방` : (D.projects[id] || {}).name || "채팅방");
+// 대화방 id: "all:사업장"(사업장 전체방) · 프로젝트 id(프로젝트 방) · "r:방id"(1:1·여러 명)
+const chatKey = (room) => String(room).replace(/:/g, "_");
+const roomObj = (room) => (room.startsWith("r:") ? D.rooms[room.slice(2)] : null);
+const roomMembers = (room) => (room.startsWith("all:") ? null : room.startsWith("r:") ? (roomObj(room) || {}).members || [] : (D.projects[room] || {}).members || []);
+const roomName = (room) => {
+  if (room.startsWith("all:")) return `${wsName(room.slice(4))} 전체방`;
+  if (room.startsWith("r:")) { const r = roomObj(room) || {}; return r.name || (r.members || []).filter((u) => u !== ME.uid).map(uName).join(", ") || "나와의 대화"; }
+  return (D.projects[room] || {}).name || "채팅방";
+};
+function chatRooms() {
+  const ws = isGuest() ? [] : isAdmin() ? (ui.ws === "all" ? WS_LIST().map((w) => w.id) : ["every", ui.ws].filter((v, i, a) => a.indexOf(v) === i)) : ["every", ME.storeId];
+  return [...ws.map((w) => "all:" + w), ...myProjects().map((p) => p.id), ...vis("rooms").map((r) => "r:" + r.id)];
+}
+const chatSeen = (room) => Math.max((NOTI.reads || {}).allAt || 0, ((NOTI.reads || {}).c || {})[chatKey(room)] || 0);
+function chatUnreadMap() {
+  const m = {}; if (!NOTI.reads) return m; const rooms = new Set(chatRooms());
+  vis("msgs").forEach((x) => { if (x.uid !== ME.uid && rooms.has(x.room) && x.at > chatSeen(x.room)) m[x.room] = (m[x.room] || 0) + 1; });
+  return m;
+}
+const chatUnreadTotal = () => Object.values(chatUnreadMap()).reduce((a, b) => a + b, 0);
+function markChatSeen(room) {
+  if (!NOTI.reads || !room) return;
+  const last = vis("msgs").filter((x) => x.room === room).reduce((a, x) => Math.max(a, x.at), 0);
+  if (last <= chatSeen(room)) return;
+  const now = Date.now(); NOTI.reads.c = { ...(NOTI.reads.c || {}), [chatKey(room)]: now };
+  Store.reads({ ["c." + chatKey(room)]: now });
+}
+const chatTime = (ts) => { const d = new Date(ts); if (ymd(d) === TODAY()) { const h = d.getHours(); return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${pad(d.getMinutes())}`; } return ymd(d) === addDays(TODAY(), -1) ? "어제" : ymd(d); };
+function roomIcon(room) {
+  if (room.startsWith("all:")) return `<span class="rico" style="background:var(--rail)">${ic("building")}</span>`;
+  if (room.startsWith("r:")) { const ms = ((roomObj(room) || {}).members || []).filter((u) => u !== ME.uid); return ms.length <= 1 ? `<span class="rico av">${avatar(ms[0] || ME.uid, "lg")}</span>` : `<span class="rico stack">${ms.slice(0, 3).map((u) => avatar(u, "sm")).join("")}</span>`; }
+  return `<span class="rico" style="background:${(D.projects[room] || {}).color || "#999"}">${ic("folder")}</span>`;
+}
+// 글자 그리기: 링크 + @멘션 강조
+function fmtText(t) {
+  const names = new Set(Object.values(D.users).flatMap((u) => [dn(u), u.name, firstName(dn(u))]));
+  return linkify(esc(t)).replace(/(^|[\s>(])@([^\s@<]{1,20})/g, (all, pre, n) => (names.has(n) ? `${pre}<span class="mention ${n === dn(ME) || n === ME.name || n === firstName(dn(ME)) ? "me" : ""}">@${n}</span>` : all));
+}
 function chatView() {
-  const wsRooms = isGuest() ? [] : isAdmin() ? (ui.ws === "all" ? WS_LIST().map((w) => w.id) : ["every", ui.ws].filter((v, i, a) => a.indexOf(v) === i)) : ["every", ME.storeId];
-  const rooms = [...wsRooms.map((w) => "all:" + w), ...myProjects().map((p) => p.id)];
   const msgs = vis("msgs").sort((a, b) => a.at - b.at);
-  const last = (r) => msgs.filter((m) => m.room === r).slice(-1)[0];
-  const sorted = rooms.sort((a, b) => ((last(b) || {}).at || 0) - ((last(a) || {}).at || 0));
-  if ((!ui.room || !rooms.includes(ui.room)) && !isMobile()) ui.room = sorted[0];
-  const room = ui.room;
-  const list = room ? msgs.filter((m) => m.room === room) : [];
+  const byRoom = {}; msgs.forEach((m) => { (byRoom[m.room] = byRoom[m.room] || []).push(m); });
+  const rooms = chatRooms(); const un = chatUnreadMap();
+  const lastOf = (r) => { const l = (byRoom[r] || []).slice(-1)[0]; const o = roomObj(r); return l || (o && o.lastAt ? { at: o.lastAt, text: o.lastText || "", uid: o.lastUid } : null); };
+  let rows = rooms.map((r) => ({ r, l: lastOf(r), un: un[r] || 0 })).sort((a, b) => ((b.l || {}).at || 0) - ((a.l || {}).at || 0));
+  if (ui.chatFilter === "unread") rows = rows.filter((x) => x.un);
+  if (!isMobile() && (!ui.room || !rooms.includes(ui.room))) ui.room = (rows[0] || {}).r || rooms[0] || null;
+  const room = ui.room && rooms.includes(ui.room) ? ui.room : null;
+  const list = room ? byRoom[room] || [] : [];
+  const cnt = (r) => { const ms = roomMembers(r); return ms ? ms.length : null; };
+  let prevDay = "";
+  const bubbles = list.map((m, i) => {
+    const day = ymd(new Date(m.at)); const sep = day !== prevDay ? `<div class="day-sep"><span>${fmtDate(day)}</span></div>` : ""; prevDay = day;
+    const mine = m.uid === ME.uid; const showName = !mine && (i === 0 || list[i - 1].uid !== m.uid || sep);
+    return `${sep}<div class="msg ${mine ? "mine" : ""}">${!mine ? (showName ? avatar(m.uid, "sm") : '<span style="width:26px;flex:none"></span>') : ""}<div>${showName ? `<div class="nm">${esc(uName(m.uid))}</div>` : ""}<div class="bubble">${fmtText(m.text)}</div></div><span class="t">${chatTime(m.at).replace(/^\d{4}-/, "")}</span></div>`;
+  }).join("");
   return `<div class="page"><div class="card chat-layout ${room && isMobile() ? "in-room" : ""}">
-    <div class="chat-list">${sorted.map((r) => { const l = last(r); const p = D.projects[r]; return `<button class="${r === room ? "on" : ""}" data-act="room" data-v="${r}"><span class="proj-sq" style="background:${p ? p.color : "var(--rail)"};display:grid;place-items:center;color:#fff">${r.startsWith("all:") ? ic("users").replace("<svg", '<svg width="16" height="16"') : ""}</span><div class="grow"><div class="ellipsis" style="font-weight:700;font-size:14px">${esc(roomName(r))}</div><div class="ellipsis muted" style="font-size:12.5px">${l ? esc(uName(l.uid) + ": " + l.text) : "대화를 시작해 보세요"}</div></div>${l ? `<span class="muted" style="font-size:11px;white-space:nowrap">${fmtTime(l.at).replace(/^\d{4}-\d\d-\d\d /, "").replace("오늘 ", "")}</span>` : ""}</button>`; }).join("")}</div>
-    <div class="chat-room">${room ? `<div class="card-head hide-m" style="border-bottom:1px solid var(--line);padding:14px 18px"><h3>${esc(roomName(room))}</h3>${!room.startsWith("all:") ? `<a href="#/project/${room}">프로젝트 보기</a>` : ""}</div>
-      <div class="chat-msgs">${list.map((m, i) => { const mine = m.uid === ME.uid; const showName = !mine && (i === 0 || list[i - 1].uid !== m.uid); return `<div class="msg ${mine ? "mine" : ""}">${!mine ? (showName ? avatar(m.uid, "sm") : '<span style="width:26px;flex:none"></span>') : ""}<div>${showName ? `<div class="nm">${esc(uName(m.uid))}</div>` : ""}<div class="bubble">${linkify(esc(m.text))}</div></div><span class="t">${fmtTime(m.at).replace(/^.* /, "")}</span></div>`; }).join("") || '<div class="empty">첫 메시지를 보내 보세요</div>'}</div>
-      <form class="chat-input" data-form="msg"><input id="chatInput" name="text" placeholder="메시지 입력" autocomplete="off"><button class="btn primary">전송</button></form>` : '<div class="empty">채팅방을 골라 주세요</div>'}</div>
-  </div></div>`;
+    <div class="chat-list">
+      <div class="chat-top hide-m"><b class="grow">채팅</b>${isGuest() ? "" : `<button class="icon-btn" data-act="newRoom" title="새 대화">${ic("plus")}</button>`}</div>
+      <div class="row" style="gap:6px;padding:0 14px 10px"><button class="chip ${ui.chatFilter !== "unread" ? "on-dark" : ""}" data-act="chatFilter" data-v="all">전체</button><button class="chip ${ui.chatFilter === "unread" ? "on-dark" : ""}" data-act="chatFilter" data-v="unread">안 읽음${Object.keys(un).length ? " " + Object.values(un).reduce((a, b) => a + b, 0) : ""}</button></div>
+      ${rows.map(({ r, l, un: n }) => `<button class="croom ${r === room ? "on" : ""}" data-act="room" data-v="${esc(r)}">${roomIcon(r)}<div class="grow" style="min-width:0"><div class="row" style="gap:6px"><span class="ellipsis cn">${esc(roomName(r))}</span>${cnt(r) ? `<span class="muted" style="font-size:13px;flex:none">(${cnt(r)})</span>` : ""}<span class="grow"></span><span class="muted ct">${l ? chatTime(l.at) : ""}</span></div><div class="row" style="gap:6px;align-items:flex-start"><span class="cp grow">${l ? esc((r.startsWith("r:") && roomMembers(r).length <= 2 ? "" : uName(l.uid) + ": ") + l.text) : "대화를 시작해 보세요"}</span>${n ? `<span class="cnt-b">${n > 99 ? "99+" : n}</span>` : ""}</div></div></button>`).join("") || `<div class="empty">${ui.chatFilter === "unread" ? "안 읽은 대화가 없어요" : "대화방이 없어요"}</div>`}
+    </div>
+    <div class="chat-room">${room ? `<div class="chat-head"><div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(roomName(room))}</b>${cnt(room) ? `<span class="muted" style="font-size:12.5px">${cnt(room)}명</span>` : ""}</div>
+        ${room.startsWith("r:") ? `<button class="btn sm" data-act="roomMembers">대화상대</button>` : room.startsWith("all:") ? "" : `<a class="btn sm" href="#/project/${room}">프로젝트</a>`}</div>
+      <div class="chat-msgs">${bubbles || '<div class="empty">첫 메시지를 보내 보세요</div>'}</div>
+      <form class="chat-input" data-form="msg"><input id="chatInput" name="text" placeholder="메시지 입력 (@로 멘션)" autocomplete="off" data-mention><button class="btn primary">전송</button></form>` : '<div class="empty" style="margin:auto">대화방을 골라 주세요</div>'}</div>
+  </div>${isMobile() && !room && !isGuest() ? `<button class="fab" data-act="newRoom" title="새 대화">${ic("plus")}</button>` : ""}</div>`;
+}
+function newRoomForm(r) {
+  const cur = r ? r.members || [] : [ME.uid];
+  return `<form data-form="${r ? "roomMembers" : "newRoom"}" data-id="${r ? r.id : ""}">
+    <div class="modal-head"><h3>${r ? "대화상대" : "새 대화"}</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div>
+    <div class="modal-body">
+      ${r ? "" : '<p class="muted" style="margin-top:0;font-size:13.5px">대화할 사람을 눌러서 골라요. 한 명이면 1:1, 여러 명이면 단체 대화방이 돼요.</p>'}
+      <div class="field"><label>${r ? "대화상대 (눌러서 추가)" : "대화상대"}</label>${userChecks("members", cur, r ? cur : [ME.uid], "every")}</div>
+      <div class="field"><label>대화방 이름 (선택)</label><input name="name" value="${esc(r ? r.name || "" : "")}" placeholder="비워 두면 참여자 이름으로 보여요"></div>
+    </div>
+    <div class="modal-foot">${r ? `<button type="button" class="btn danger" data-act="leaveRoom" data-id="${r.id}" style="margin-right:auto">나가기</button>` : ""}<button class="btn primary">${r ? "저장" : "대화 시작"}</button></div>
+  </form>`;
 }
 
 // ── 더보기(휴대폰) ──
@@ -1066,7 +1142,7 @@ function moreView() {
     <div class="row" style="padding:8px 0 18px">${avatar(ME.uid, "lg")}<div><b style="font-size:17px">${esc(dn(ME))}</b><div class="muted" style="font-size:13px">${esc(roleText(ME))}</div></div></div>
     <div class="card card-body" style="padding-top:4px">
       ${isGuest() ? "" : item("#/approval", "appr", "전자결재", apprCount ? `<span class="chip bad">${apprCount}</span>` : "")}
-      ${item("#/chat", "chat", "채팅")}
+      ${isGuest() ? "" : item("#/calendar", "cal", "캘린더")}
       ${isGuest() ? "" : item("#/tasks", "list", "전체 업무")}
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리") : ""}
       ${CFG.worklogUrl && !isGuest() ? `<a class="list-item" style="padding:14px 4px" href="${esc(CFG.worklogUrl)}" target="_blank" rel="noopener"><span style="width:24px;display:grid">${ic("book")}</span><span class="title grow">업무일지</span><span class="muted" style="width:18px;display:grid">${ic("ext")}</span></a>` : ""}
@@ -1263,6 +1339,55 @@ function loginView() {
 }
 
 // ─────────────────────────────────────────────
+// @멘션: 입력칸에서 @를 치면 사람 목록이 떠요 (↑↓ 고르기, Enter·Tab 넣기, Esc 닫기)
+// ─────────────────────────────────────────────
+const MENTION = { id: null, start: 0, items: [], idx: 0 };
+const mentionPop = document.createElement("div"); mentionPop.className = "mention-pop card"; mentionPop.hidden = true; document.body.appendChild(mentionPop);
+function mentionPeople(el) {
+  const r = route(); let ids = null;
+  if (el.id === "chatInput" && ui.room) ids = roomMembers(ui.room);
+  else if (el.dataset.pid) ids = (D.projects[el.dataset.pid] || {}).members;
+  else if (r.name === "project") ids = (D.projects[r.id] || {}).members;
+  const us = ids ? ids.map((u) => D.users[u]).filter(Boolean) : Object.values(D.users).filter((u) => u.active !== false && u.role !== "guest");
+  return us.filter((u) => u.uid !== ME.uid);
+}
+function mentionCheck(el) {
+  const pos = el.selectionStart; if (pos == null) return mentionClose();
+  const m = /(^|\s)@([^\s@]{0,20})$/.exec(el.value.slice(0, pos));
+  if (!m) return mentionClose();
+  const q = m[2].toLowerCase();
+  const items = mentionPeople(el).filter((u) => !q || dn(u).toLowerCase().includes(q) || String(u.name || "").toLowerCase().includes(q) || String(u.title || "").toLowerCase().includes(q)).slice(0, 8);
+  if (!items.length) return mentionClose();
+  Object.assign(MENTION, { id: el.id, start: pos - m[2].length - 1, items, idx: 0 }); mentionDraw(el);
+}
+function mentionDraw(el) {
+  el = el || document.getElementById(MENTION.id); if (!el) return mentionClose();
+  mentionPop.innerHTML = MENTION.items.map((u, i) => `<button type="button" class="${i === MENTION.idx ? "on" : ""}" data-mi="${i}">${avatar(u.uid, "sm")}<span class="grow ellipsis"><b>${esc(dn(u))}</b> <span class="muted" style="font-size:12px">${esc(roleText(u))}</span></span></button>`).join("");
+  mentionPop.hidden = false;
+  const rc = el.getBoundingClientRect(); const h = mentionPop.offsetHeight; const w = Math.min(300, window.innerWidth - 16);
+  const left = Math.max(8, Math.min(rc.left, window.innerWidth - w - 8));
+  const below = rc.bottom + 4 + h < window.innerHeight;
+  Object.assign(mentionPop.style, { left: left + "px", width: w + "px", top: (below ? rc.bottom + 4 : Math.max(8, rc.top - h - 4)) + "px" });
+}
+function mentionClose() { MENTION.id = null; mentionPop.hidden = true; }
+function mentionPick(i) {
+  const el = document.getElementById(MENTION.id); const u = MENTION.items[i]; if (!el || !u) return mentionClose();
+  const end = el.selectionStart; const ins = "@" + dn(u) + " ";
+  el.value = el.value.slice(0, MENTION.start) + ins + el.value.slice(end);
+  const caret = MENTION.start + ins.length; el.focus(); el.setSelectionRange(caret, caret); mentionClose();
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+mentionPop.addEventListener("mousedown", (ev) => { const b = ev.target.closest("[data-mi]"); if (!b) return; ev.preventDefault(); mentionPick(Number(b.dataset.mi)); });
+document.addEventListener("input", (ev) => { const el = ev.target; if (el && el.hasAttribute && el.hasAttribute("data-mention")) mentionCheck(el); });
+document.addEventListener("keydown", (ev) => {
+  if (!MENTION.id || mentionPop.hidden || !ev.target || ev.target.id !== MENTION.id) return;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); const n = MENTION.items.length; MENTION.idx = (MENTION.idx + (ev.key === "ArrowDown" ? 1 : n - 1)) % n; mentionDraw(); }
+  else if ((ev.key === "Enter" && !ev.isComposing) || ev.key === "Tab") { ev.preventDefault(); ev.stopPropagation(); mentionPick(MENTION.idx); }
+  else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); mentionClose(); }
+}, true);
+document.addEventListener("focusout", (ev) => { if (ev.target && ev.target.id === MENTION.id) setTimeout(() => { if (document.activeElement && document.activeElement.id !== MENTION.id) mentionClose(); }, 150); });
+
+// ─────────────────────────────────────────────
 // 모달
 // ─────────────────────────────────────────────
 const modalRoot = $("#modal-root");
@@ -1333,7 +1458,11 @@ const A = {
   notiTab: (el) => { NOTI.tab = el.dataset.v; schedule(); },
   notiFilter: (el) => { NOTI.filter = NOTI.filter === el.dataset.v ? "" : el.dataset.v; schedule(); },
   readAll: () => { markAllRead(); NOTI.pill = 0; schedule(); },
-  openNoti: (el, ev) => { ev.preventDefault(); markRead([el.dataset.key]); ui.pop = null; NOTI.pill = 0; ui.projTab = "feed"; ui.scrollPost = el.dataset.post; go("#/project/" + el.dataset.pid); schedule(); },
+  openNoti: (el, ev) => {
+    ev.preventDefault(); markRead([el.dataset.key]); ui.pop = null; NOTI.pill = 0;
+    if (el.dataset.room) { ui.room = el.dataset.room; go("#/chat"); schedule(); return; }
+    ui.projTab = "feed"; ui.scrollPost = el.dataset.post; go("#/project/" + el.dataset.pid); schedule();
+  },
   pillClick: () => { NOTI.pill = 0; ui.pop = "notif"; NOTI.tab = "unread"; schedule(); },
   osPerm: async () => {
     try {
@@ -1406,7 +1535,12 @@ const A = {
     Store.patch("approvals", a.id, { line, status }); closeModal(); toast(ok ? "승인했어요" : "반려했어요");
   },
   withdrawAppr: (el) => { if (confirm("결재를 회수할까요?")) { Store.patch("approvals", el.dataset.id, { status: "withdrawn" }); closeModal(); } },
-  room: (el) => { ui.room = el.dataset.v; schedule(); },
+  room: (el) => { ui.room = el.dataset.v; schedule(); setTimeout(() => { const i = $("#chatInput"); if (i && !isMobile()) i.focus(); }, 50); },
+  roomBack: () => { ui.room = null; schedule(); },
+  chatFilter: (el) => { ui.chatFilter = el.dataset.v; schedule(); },
+  newRoom: () => openModal(newRoomForm()),
+  roomMembers: () => { const r = roomObj(ui.room || ""); if (r) openModal(newRoomForm(r)); },
+  leaveRoom: (el) => { const r = D.rooms[el.dataset.id]; if (!r || !confirm("이 대화방에서 나갈까요?")) return; Store.patch("rooms", r.id, { members: (r.members || []).filter((u) => u !== ME.uid) }); closeModal(); ui.room = null; schedule(); },
   setWs: (el) => { ui.ws = el.value; ui.room = null; schedule(); },
   adminTab: (el) => { ui.adminTab = el.dataset.v; schedule(); },
   editUser: (el) => openModal(userForm((D.allUsers || D.users)[el.dataset.id])),
@@ -1517,7 +1651,21 @@ const F = {
     btn.disabled = true;
     try { await FB.join(joinState.token, f.id.value, f.pw.value); go("#/"); } catch (e) { err.textContent = e.message; btn.disabled = false; }
   },
-  msg: (f) => { const text = f.text.value.trim(); if (!text || !ui.room) return; f.text.value = ""; Store.put("msgs", rid(), { room: ui.room, ...(ui.room.startsWith("all:") ? { kind: "ws", sid: roomSid(ui.room) } : { kind: "proj", projectId: ui.room }), uid: ME.uid, text, at: Date.now() }); },
+  newRoom: (f) => {
+    const fd = new FormData(f); const members = [...new Set([ME.uid, ...fd.getAll("members")])]; const name = (fd.get("name") || "").trim();
+    if (members.length < 2) return toast("대화할 사람을 골라 주세요");
+    // 같은 사람들끼리의 방이 이미 있으면 그 방으로
+    const same = vis("rooms").find((r) => !r.name && !name && (r.members || []).length === members.length && members.every((u) => r.members.includes(u)));
+    const id = same ? same.id : rid();
+    if (!same) Store.put("rooms", id, { members, name, createdBy: ME.uid, at: Date.now(), lastAt: Date.now(), lastText: "", lastUid: "" });
+    closeModal(); ui.room = "r:" + id; go("#/chat"); schedule();
+  },
+  roomMembers: (f) => {
+    const fd = new FormData(f); const r = D.rooms[f.dataset.id]; const members = [...new Set([...(r.members || []), ...fd.getAll("members")])];
+    Store.patch("rooms", r.id, { members, name: (fd.get("name") || "").trim() }); closeModal(); toast("저장했어요");
+  },
+  msg: (f) => { const text = f.text.value.trim(); if (!text || !ui.room) return; f.text.value = ""; if (ui.room.startsWith("r:")) Store.patch("rooms", ui.room.slice(2), { lastAt: Date.now(), lastText: text.slice(0, 80), lastUid: ME.uid });
+    Store.put("msgs", rid(), { room: ui.room, ...(ui.room.startsWith("all:") ? { kind: "ws", sid: roomSid(ui.room) } : ui.room.startsWith("r:") ? { kind: "room", roomId: ui.room.slice(2) } : { kind: "proj", projectId: ui.room }), uid: ME.uid, text, at: Date.now() }); },
 };
 
 document.addEventListener("click", (ev) => {
