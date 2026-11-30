@@ -98,7 +98,7 @@ exports.pushApproval = onDocumentWritten("work_approvals/{id}", async (e) => {
   const link = APP + "#/approval";
   const nowTurn = cur(a);
   if (!b && (a.refs || []).length) await send(a.refs, { title: "전자결재 · 참조 문서", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
-  if (b && b.status === "pending" && a.status === "approved" && (a.handlers || []).length) await send(a.handlers, { title: "전자결재 · 처리할 문서", body: `${a.type} 최종 승인 · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
+  if (b && b.status === "pending" && a.status === "approved" && (a.handlers || []).length) await send(a.handlers, { title: "전자결재 · 결재 확인할 문서", body: `${a.type} 최종 승인 · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   if (nowTurn && nowTurn !== cur(b)) {
     await send([nowTurn], { title: "전자결재 · 내 차례", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   }

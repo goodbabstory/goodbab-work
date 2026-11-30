@@ -574,3 +574,4 @@ input.pin[type=date] { width: auto; }
 }
 .wiz-bar .btn:not(.primary):not(.danger) { color: var(--ink); }
 .wiz-bar .btn.danger { color: var(--bad); background: #fff; }
+.btn { white-space: nowrap; }
