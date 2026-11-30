@@ -5,7 +5,7 @@
 self.WORK_CONFIG = { // (self = 페이지와 알림용 서비스워커 모두에서 읽혀요)
   appName: "꽃밥워크",
   company: "꽃밥이야기",
-  version: "0.8",
+  version: "0.9",
 
   // 업무일지 사이트 (메뉴의 '업무일지'를 누르면 열려요). 없으면 "" 로 두면 메뉴가 숨겨져요.
   worklogUrl: "https://yeri099-oss.github.io/flowerrice/",
@@ -21,7 +21,7 @@ self.WORK_CONFIG = { // (self = 페이지와 알림용 서비스워커 모두에
     appId: "1:151465894530:web:e4286a07d0075138c7ca9b",
   },
   // 앱을 닫아도 오는 알림(푸시)용 키: Firebase 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서의 '키 쌍'
-  vapidKey: "",
+  vapidKey: "BPs08nn8zqrjRRERpKRYChvQ6s7S_Er4BM-Nakv-lE3ZEpyVHX3fQdCyVkbyKReA6tBWAs67hm7bIjlJ9thYHHk",
 
   // 업무일지 로그인 아이디가 Firebase에 등록된 형식 (업무일지와 같아야 해요)
   emailDomain: "@flowerrice.example.com",
