@@ -5,7 +5,7 @@
 window.WORK_CONFIG = {
   appName: "꽃밥워크",
   company: "꽃밥이야기",
-  version: "0.2",
+  version: "0.3",
 
   // 업무일지 사이트 (메뉴의 '업무일지'를 누르면 열려요). 없으면 "" 로 두면 메뉴가 숨겨져요.
   worklogUrl: "https://yeri099-oss.github.io/flowerrice/",

@@ -826,6 +826,7 @@ function searchView() {
 
 // ── 직원 관리 (관리자) ──
 const EMP_L = { regular: "정규직", hourly: "시급직", helper: "주방보조", shared: "사업장 공용 (노트북)" };
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(15))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const inviteUrl = (id) => `${location.origin}${location.pathname}#/join/${id}`;
 function adminView() {
   if (!isRealAdmin()) return `<div class="empty">관리자만 볼 수 있어요.</div>`;
@@ -833,17 +834,27 @@ function adminView() {
   const on = all.filter((u) => u.active !== false); const off = all.filter((u) => u.active === false);
   const row = (u) => `<div class="list-item" style="cursor:pointer" data-act="editUser" data-id="${u.uid}">${avatar(u.uid)}<div class="grow"><div class="title">${esc(dn(u))}${u.displayName && u.displayName !== u.name ? ` <span class="muted" style="font-weight:400;font-size:12.5px">아이디 ${esc(u.name)}</span>` : ""}${u.uid === ME.uid ? " (나)" : ""}</div>
     <div class="sub">${[u.title, ROLE_L[u.role], u.role === "staff" ? EMP_L[u.empType] || "" : ""].filter(Boolean).map(esc).join(" · ")}</div></div>${u.mustChangePw ? '<span class="chip warn hide-m">초기 비밀번호</span>' : ""}<span class="muted" style="width:18px;display:grid">${ic("next")}</span></div>`;
-  const groups = [["관리자 · 임원", on.filter((u) => u.role !== "staff")], ...(CFG.stores || []).map((st) => [`${st.name} <span class="muted" style="font-weight:400">${esc(st.sub || "")}</span>`, on.filter((u) => u.role === "staff" && u.storeId === st.id)]), ["사업장 미배치", on.filter((u) => u.role === "staff" && !(CFG.stores || []).some((st) => st.id === u.storeId))]];
   const invites = Object.values(D.invites || {}).sort((a, b) => b.createdAt - a.createdAt);
+  // 아직 가입 전인 직원(등록만 한 상태)도 명단에 함께 보여요
+  const pending = invites.filter((v) => !v.used).sort((a, b) => a.displayName.localeCompare(b.displayName, "ko"));
+  const pRow = (v) => { const exp = v.expiresAt < Date.now(); return `<div class="list-item" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="title">${esc(v.displayName)}</div>
+    <div class="sub">${[v.title, ROLE_L[v.role], v.role === "staff" ? EMP_L[v.empType] || "" : ""].filter(Boolean).map(esc).join(" · ")}</div></div>${exp ? '<span class="chip bad">링크 기간 지남</span>' : '<span class="chip gray">가입 전</span>'}<span class="muted" style="width:18px;display:grid">${ic("next")}</span></div>`; };
+  const inStore = (x, id) => x.role === "staff" && x.storeId === id;
+  const noStore = (x) => x.role === "staff" && !(CFG.stores || []).some((st) => st.id === x.storeId);
+  const groups = [
+    ["관리자 · 임원", on.filter((u) => u.role !== "staff"), pending.filter((v) => v.role !== "staff")],
+    ...(CFG.stores || []).map((st) => [`${st.name} <span class="muted" style="font-weight:400">${esc(st.sub || "")}</span>`, on.filter((u) => inStore(u, st.id)), pending.filter((v) => inStore(v, st.id))]),
+    ["사업장 미배치", on.filter(noStore), pending.filter(noStore)],
+  ];
   const tab = ui.adminTab;
   return `<div class="page" style="max-width:1000px">
-    <div class="page-head"><div><h1 class="hide-m">직원 관리</h1><p>직원을 초대하고, 사업장·직책을 정하고, 퇴사한 직원은 사용 중지해요. 업무일지와 같은 계정이에요.</p></div><button class="btn primary" data-act="newInvite">${ic("plus")} 직원 초대하기</button></div>
-    <div class="tabs"><button class="${tab === "users" ? "on" : ""}" data-act="adminTab" data-v="users">직원 ${on.length}</button><button class="${tab === "invites" ? "on" : ""}" data-act="adminTab" data-v="invites">초대 ${invites.filter((i) => !i.used).length}</button>${off.length ? `<button class="${tab === "off" ? "on" : ""}" data-act="adminTab" data-v="off">사용 중지 ${off.length}</button>` : ""}</div>
-    ${tab === "users" ? groups.filter(([, l], i) => l.length || i < groups.length - 1).map(([t, l]) => `<section class="card" style="margin-bottom:14px"><div class="card-head"><h3>${t} <span class="muted">${l.length}</span></h3></div><div class="card-body">${l.map(row).join("") || '<div class="empty" style="padding:12px">아직 없어요</div>'}</div></section>`).join("") : ""}
+    <div class="page-head"><div><h1 class="hide-m">직원 관리</h1><p>직원을 초대하고, 사업장·직책을 정하고, 퇴사한 직원은 사용 중지해요. 업무일지와 같은 계정이에요.</p></div><button class="btn primary" data-act="newInvite">${ic("plus")} 직원 등록</button></div>
+    <div class="tabs"><button class="${tab === "users" ? "on" : ""}" data-act="adminTab" data-v="users">직원 ${on.length}${pending.length ? ` <span class="muted">+ 가입 전 ${pending.length}</span>` : ""}</button><button class="${tab === "invites" ? "on" : ""}" data-act="adminTab" data-v="invites">초대 ${invites.filter((i) => !i.used).length}</button>${off.length ? `<button class="${tab === "off" ? "on" : ""}" data-act="adminTab" data-v="off">사용 중지 ${off.length}</button>` : ""}</div>
+    ${tab === "users" ? groups.filter(([, l, pl], i) => l.length || pl.length || i < groups.length - 1).map(([t, l, pl]) => `<section class="card" style="margin-bottom:14px"><div class="card-head"><h3>${t} <span class="muted">${l.length + pl.length}</span></h3></div><div class="card-body">${l.map(row).join("")}${pl.map(pRow).join("")}${l.length + pl.length ? "" : '<div class="empty" style="padding:12px">아직 없어요</div>'}</div></section>`).join("") : ""}
     ${tab === "off" ? `<section class="card"><div class="card-body" style="padding-top:8px">${off.map(row).join("")}</div></section>` : ""}
     ${tab === "invites" ? `<section class="card"><div class="card-body" style="padding-top:8px">${invites.map((v) => `<div class="list-item"><div class="grow"><div class="title">${esc(v.displayName)} <span class="muted" style="font-weight:400;font-size:13px">${esc(v.role === "staff" ? wsName(v.storeId) : ROLE_L[v.role])}${v.title ? " · " + esc(v.title) : ""}</span></div>
       <div class="sub">${v.used ? `가입 완료 · ${esc(uName(v.usedBy))}` : v.expiresAt < Date.now() ? "기간 지남" : `${fmtDate(ymd(new Date(v.expiresAt)))}까지 가입 가능`}</div></div>
-      ${v.used ? '<span class="chip good">가입</span>' : `${v.expiresAt >= Date.now() ? `<button class="btn sm" data-act="copyInvite" data-id="${v.id}">${ic("copy")} 링크 복사</button>` : ""}<button class="btn sm danger" data-act="delInvite" data-id="${v.id}">취소</button>`}</div>`).join("") || '<div class="empty">보낸 초대가 없어요. "직원 초대하기"를 눌러 시작하세요.</div>'}</div></section>` : ""}
+      ${v.used ? '<span class="chip good">가입</span>' : `${v.expiresAt >= Date.now() ? `<button class="btn sm" data-act="copyInvite" data-id="${v.id}">${ic("copy")} 링크 복사</button>` : ""}<button class="btn sm danger" data-act="delInvite" data-id="${v.id}">취소</button>`}</div>`).join("") || '<div class="empty">보낸 초대가 없어요. "직원 등록"을 눌러 시작하세요.</div>'}</div></section>` : ""}
   </div>`;
 }
 const storeOpts = (val) => (CFG.stores || []).map((st) => `<option value="${st.id}" ${val === st.id ? "selected" : ""}>${esc(st.name)} · ${esc(st.sub || "")}</option>`).join("");
@@ -866,20 +877,30 @@ function userForm(u) {
 function inviteForm() {
   const def = ui.ws !== "all" && ui.ws !== "hq" ? ui.ws : ((CFG.stores || [])[0] || {}).id;
   return `<form data-form="newInvite">
-    <div class="modal-head"><h3>직원 초대하기</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div>
+    <div class="modal-head"><h3>직원 등록</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div>
     <div class="modal-body">
-      <p class="muted" style="margin-top:0;font-size:13.5px">초대 링크를 만들어 카톡으로 보내면, 직원이 직접 아이디와 비밀번호를 정해서 가입해요. 링크는 7일 동안, 한 번만 쓸 수 있어요.</p>
+      <p class="muted" style="margin-top:0;font-size:13.5px">등록하면 바로 직원 명단에 "가입 전"으로 올라가요. 함께 만들어지는 초대 링크를 카톡으로 보내면, 직원이 직접 아이디와 비밀번호를 정해서 가입해요. 링크는 7일 동안, 한 번만 쓸 수 있고 기간이 지나면 다시 만들 수 있어요.</p>
       <div class="grid2"><div class="field"><label>이름</label><input name="displayName" required placeholder="예: 김꽃밥"></div><div class="field"><label>직책</label><input name="title" placeholder="예: 사원"></div></div>
       <div class="grid2"><div class="field"><label>권한</label><select name="role"><option value="staff">직원 (자기 사업장만)</option><option value="exec">임원 (모든 사업장 보기)</option></select></div>
       <div class="field"><label>사업장 (직원)</label><select name="storeId">${storeOpts(def)}</select></div></div>
       <div class="field"><label>근무 형태 (직원)</label><select name="empType">${empOpts("regular")}</select></div>
     </div>
-    <div class="modal-foot"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">초대 링크 만들기</button></div>
+    <div class="modal-foot"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">등록하기</button></div>
   </form>`;
 }
 function inviteText(v) { return `[${CFG.appName}] ${v.displayName}님, ${CFG.company || ""} 업무 앱에 초대합니다.\n아래 링크에서 아이디와 비밀번호를 정해 가입해 주세요. (7일 안에, 한 번만 사용 가능)\n${inviteUrl(v.id)}`; }
+function inviteModal(v) {
+  const exp = v.expiresAt < Date.now();
+  return `<div class="modal-head"><h3>${esc(v.displayName)} <span class="chip gray" style="vertical-align:middle">가입 전</span></h3><button class="icon-btn" data-act="closeModal">✕</button></div>
+  <div class="modal-body">
+    <p class="muted" style="margin-top:0">${esc([v.title, v.role === "staff" ? wsName(v.storeId) : ROLE_L[v.role], v.role === "staff" ? EMP_L[v.empType] : ""].filter(Boolean).join(" · "))}<br>등록: ${fmtTime(v.createdAt)}</p>
+    ${exp ? '<p class="login-err">초대 링크 기간이 지났어요. "링크 다시 만들기"를 눌러 새 링크를 보내 주세요.</p>' : `<p>아래 내용을 복사해서 카톡으로 보내 주세요. (${fmtDate(ymd(new Date(v.expiresAt)))}까지 가입 가능)</p>
+    <div style="white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;font-size:13.5px;word-break:break-all">${esc(inviteText(v))}</div>`}
+  </div>
+  <div class="modal-foot"><button class="btn danger" data-act="delInvite" data-id="${v.id}" style="margin-right:auto">등록 취소</button><button class="btn" data-act="renewInvite" data-id="${v.id}">링크 다시 만들기</button>${exp ? "" : `<button class="btn primary" data-act="copyInvite" data-id="${v.id}">${ic("copy")} 복사하기</button>`}</div>`;
+}
 function inviteDone(v) {
-  return `<div class="modal-head"><h3>초대 링크가 만들어졌어요</h3><button class="icon-btn" data-act="closeModal">✕</button></div>
+  return `<div class="modal-head"><h3>등록했어요. 초대 링크를 보내 주세요</h3><button class="icon-btn" data-act="closeModal">✕</button></div>
   <div class="modal-body"><p>아래 내용을 복사해서 <b>${esc(v.displayName)}</b>님에게 카톡으로 보내 주세요.</p>
   <div style="white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;font-size:13.5px;word-break:break-all">${esc(inviteText(v))}</div></div>
   <div class="modal-foot"><button class="btn primary" data-act="copyInvite" data-id="${v.id}">${ic("copy")} 복사하기</button></div>`;
@@ -1051,7 +1072,14 @@ const A = {
   userActive: (el) => { const u = D.allUsers[el.dataset.id]; const on = el.dataset.v === "1"; if (!confirm(on ? `${dn(u)}님 계정을 다시 사용할까요?` : `${dn(u)}님 계정을 사용 중지할까요?\n꽃밥워크와 업무일지 모두 로그인할 수 없게 돼요. (기록은 그대로 남아요)`)) return; Store.user(u.uid, { active: on }); closeModal(); toast(on ? "다시 사용하도록 바꿨어요" : "사용 중지했어요"); },
   newInvite: () => openModal(inviteForm()),
   copyInvite: async (el) => { const v = D.invites[el.dataset.id]; const txt = inviteText(v); try { await navigator.clipboard.writeText(txt); toast("복사했어요. 카톡에 붙여 넣으세요!"); } catch (e) { prompt("아래 내용을 복사해 주세요", txt); } },
-  delInvite: (el) => { if (confirm("이 초대를 취소할까요? 링크를 더 이상 쓸 수 없게 돼요.")) Store.invite(el.dataset.id, null); },
+  delInvite: (el) => { if (confirm("이 직원 등록(초대)을 취소할까요? 링크를 더 이상 쓸 수 없게 돼요.")) { Store.invite(el.dataset.id, null); closeModal(); } },
+  openInvite: (el) => openModal(inviteModal(D.invites[el.dataset.id])),
+  // 새 링크: 예전 링크는 지우고 같은 정보로 새로 만들어요 (예전 링크가 돌아다녀도 쓸 수 없게)
+  renewInvite: async (el) => {
+    const old = D.invites[el.dataset.id]; if (!old || !confirm("새 링크를 만들까요? 예전 링크는 더 이상 쓸 수 없게 돼요.")) return;
+    const { id: _, ...v } = old; const id = newToken(); const nv = { ...v, createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, used: false };
+    await Store.invite(id, nv); await Store.invite(old.id, null); D.invites[id] = { ...nv, id }; openModal(inviteDone(D.invites[id]));
+  },
   closeModal: () => closeModal(),
   modalBg: (el, ev) => { if (ev.target === el) closeModal(); },
   installHelp: () => openModal(`<div class="modal-head"><h3>홈 화면에 추가하기</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body"><p><b>아이폰 (사파리)</b><br>아래 공유 버튼 <b>⬆︎</b> → <b>홈 화면에 추가</b></p><p><b>안드로이드 (크롬)</b><br>오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b></p><p class="muted">추가하면 카톡처럼 아이콘을 눌러 바로 열 수 있어요.</p></div><div class="modal-foot"><button class="btn primary" data-act="closeModal">확인</button></div>`),
@@ -1109,9 +1137,9 @@ const F = {
   },
   newInvite: async (f) => {
     const fd = new FormData(f); const role = fd.get("role"); const staff = role === "staff";
-    const id = [...crypto.getRandomValues(new Uint8Array(15))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const id = newToken();
     const v = { displayName: fd.get("displayName").trim(), title: fd.get("title").trim(), role, storeId: staff ? fd.get("storeId") : null, empType: staff ? fd.get("empType") : null, createdBy: ME.uid, createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, used: false };
-    await Store.invite(id, v); D.invites[id] = { ...v, id }; ui.adminTab = "invites"; openModal(inviteDone(D.invites[id]));
+    await Store.invite(id, v); D.invites[id] = { ...v, id }; ui.adminTab = "users"; openModal(inviteDone(D.invites[id]));
   },
   join: async (f) => {
     const err = $("#joinErr"); const btn = $("button", f); err.textContent = "";
