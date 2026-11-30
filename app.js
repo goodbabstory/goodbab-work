@@ -626,7 +626,7 @@ function shell(r) {
   const mnav = isGuest() ? [NAV[1], NAV[6], { k: "more", t: "더보기", i: "more", h: "#/more" }] : [NAV[0], NAV[1], NAV[2], NAV[6], { k: "more", t: "더보기", i: "more", h: "#/more" }];
   const chatN = NOTI.reads ? chatUnreadTotal() : 0;
   return `
-  <div class="shell ${ui.sideOpen ? "" : "side-closed"}">
+  <div class="shell ${(r.name === "worklog" ? ui.wlSide : ui.sideOpen) ? "" : "side-closed"}">
     <nav class="rail">
       <a class="rail-logo" href="#/" title="${esc(CFG.appName)}"><img src="icon-192.png" alt=""></a>
       ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : n.k === "projects" && unreadN ? `<span class="badge" style="top:4px;right:8px">${unreadN > 99 ? "99+" : unreadN}</span>` : n.k === "chat" && chatN ? `<span class="badge" style="top:4px;right:8px">${chatN > 99 ? "99+" : chatN}</span>` : ""}</a>`).join("")}
@@ -1794,7 +1794,7 @@ function eventForm(e) {
 const A = {
   go: (el) => { if (el.dataset.room) ui.room = el.dataset.room; go(el.dataset.h); },
   mback: () => { const r = route(); if (r.name === "chat" && ui.room) { ui.room = null; schedule(); } else if (history.length > 1) history.back(); else go("#/projects"); },
-  toggleSide: () => { ui.sideOpen = !ui.sideOpen; schedule(); },
+  toggleSide: () => { if (route().name === "worklog") ui.wlSide = !ui.wlSide; else ui.sideOpen = !ui.sideOpen; schedule(); }, // 업무일지는 넓게 보려고 기본으로 접혀 있어요
   relisten: () => { blocked.clear(); if (MODE === "fb") FB.listen(); toast("다시 불러오는 중…"); schedule(); },
   notiTab: (el) => { NOTI.tab = el.dataset.v; schedule(); },
   notiFilter: (el) => { NOTI.filter = NOTI.filter === el.dataset.v ? "" : el.dataset.v; schedule(); },
