@@ -369,3 +369,59 @@ a.list-item:hover .title { color: var(--accent); }
 .month-table tr.sun td:first-child { color: var(--bad); }
 .month-table tr.sat td:first-child { color: #3a6fd9; }
 .month-table tr.sel td { background: var(--accent-soft); }
+
+/* ── 알림 ── */
+.dropdown.noti { width: 380px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; }
+.noti-list { overflow-y: auto; flex: 1; min-height: 0; }
+.noti-it { display: flex; gap: 10px; padding: 10px 8px; border-radius: 10px; align-items: flex-start; }
+.noti-it:hover { background: #f6f1ed; }
+.noti-it.unread { background: #f8efe9; }
+.noti-it .t { font-weight: 700; font-size: 13.5px; }
+.noti-it .s { font-size: 12.5px; color: var(--muted); }
+.noti-it .x { font-size: 13px; color: var(--accent); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cnt-b { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; flex: none; }
+.new-pill { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 35; border: 0; background: #3a3330; color: #fff; padding: 10px 18px; border-radius: 999px; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.post.flash { animation: flash 2s ease; }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: var(--shadow); } }
+@media (max-width: 760px) {
+  .dropdown.noti { width: auto; left: 8px; right: 8px; }
+  .new-pill { top: 64px; }
+}
+
+/* ── 플로우처럼: 프로젝트 카드 ── */
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+.pcard { position: relative; background: #fafafa; border: 1px solid #e4e1de; border-radius: 6px; padding: 16px 18px 14px 32px; min-height: 196px; display: flex; flex-direction: column; cursor: pointer; transition: box-shadow .15s, transform .15s; }
+.pcard::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 12px; border-radius: 6px 0 0 6px; background: var(--c); }
+.pcard:hover { box-shadow: 0 6px 18px rgba(0,0,0,.08); transform: translateY(-1px); }
+.pcard .pname { font-weight: 700; font-size: 15.5px; margin-top: 18px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pcard .pfoot { margin-top: auto; gap: 5px; color: #9a918b; font-size: 14px; }
+.pcard .star { margin-left: -2px; }
+
+/* ── 프로젝트 안 ── */
+.proj-head { align-items: flex-start; }
+.proj-head h1 { font-size: 22px; font-weight: 800; }
+.proj-head .proj-desc { margin: 4px 0 0; }
+.mstack { display: flex; align-items: center; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 3px 10px 3px 4px; }
+.mstack .avatar { margin-left: -6px; border: 2px solid #fff; } .mstack .avatar:first-child { margin-left: 0; }
+.feed-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.feed-filter { width: auto !important; padding: 5px 8px !important; font-size: 13px; }
+.flist { overflow: hidden; }
+.frow { display: flex; gap: 12px; align-items: center; padding: 14px 20px; border-bottom: 1px solid #f1ece8; cursor: pointer; }
+.frow:last-child { border-bottom: 0; }
+.frow:hover { background: #fbf8f6; }
+.frow.unread { background: #fdf5f0; }
+.frow .fic { display: grid; width: 22px; color: #8a7f78; flex: none; }
+.frow .ft { font-weight: 700; font-size: 15px; }
+.frow .fs { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.pinned a { cursor: pointer; }
+.mgrp { font-weight: 800; font-size: 14px; margin: 14px 0 2px; }
+.mgrp:first-child { margin-top: 2px; }
+#post-modal .post { box-shadow: none; border: 0; padding: 0; margin: 0; }
+.modal:has(#post-modal) { max-width: 680px; }
+@media (max-width: 760px) {
+  .pgrid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .pcard { min-height: 150px; padding: 12px 12px 12px 24px; }
+  .pcard::before { width: 8px; }
+  .pcard .pname { font-size: 14px; margin-top: 10px; }
+  .frow { padding: 12px 14px; }
+}

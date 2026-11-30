@@ -55,6 +55,10 @@ const IC = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
 };
 const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ""}</svg>`;
 const starIc = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.8 2.9 5.9 6.4.9-4.7 4.5 1.1 6.4L12 17.5l-5.7 3 1.1-6.4-4.7-4.5 6.4-.9z"/></svg>';
@@ -74,6 +78,7 @@ let ME = null; // { uid, name, role, storeId }
 let MODE = null; // "fb" | "demo"
 let authReady = !CFG.firebase; // Firebase 로그인 상태를 확인하기 전에는 로그인 화면을 띄우지 않아요
 const blocked = new Set(); // 권한이 없어 못 읽은 칸
+const blockInfo = {}; // 칸별 오류 내용 (원인 확인용)
 
 // 사업장별 하루 매출 (업무일지 daily_YYYY-MM-DD 문서에서 계산 — 업무일지 계산식과 같아요)
 function salesOf(sid, d) {
@@ -100,13 +105,14 @@ const Demo = {
     D.invites = D.invites || {}; if (!Object.keys(D.allUsers || {}).length) D.allUsers = { ...D.users };
     let me = null;
     try { me = localStorage.getItem(this.key + "-me"); } catch (e) { /* 무시 */ }
-    ME = D.users[me] || D.users.u2;
+    ME = D.users[me] || D.users.u2; this.loadReads();
   },
+  loadReads() { let v = null; try { v = JSON.parse(localStorage.getItem(this.key + "-reads-" + ME.uid) || "null"); } catch (e) { /* 무시 */ } Object.assign(NOTI, { reads: v || { allAt: 0, r: {} }, known: null, ready: false, pill: 0 }); setTimeout(() => { NOTI.ready = true; }, 1000); },
   save() { try { localStorage.setItem(this.key, JSON.stringify(D)); } catch (e) { /* 무시 */ } },
   async put(c, id, data) { D[c][id] = { ...clean(data), id }; this.save(); schedule(); },
   async patch(c, id, p) { if (!D[c][id]) return; D[c][id] = { ...D[c][id], ...clean(p) }; this.save(); schedule(); },
   async del(c, id) { delete D[c][id]; this.save(); schedule(); },
-  switchUser(uid) { ME = D.users[uid]; try { localStorage.setItem(this.key + "-me", uid); } catch (e) { /* 무시 */ } schedule(); },
+  switchUser(uid) { ME = D.users[uid]; this.loadReads(); try { localStorage.setItem(this.key + "-me", uid); } catch (e) { /* 무시 */ } schedule(); },
   reset() { try { localStorage.removeItem(this.key); } catch (e) { /* 무시 */ } Object.assign(D, seed(), { invites: {} }); D.allUsers = { ...D.users }; ME = D.users[ME.uid] || D.users.u2; schedule(); },
 };
 
@@ -185,7 +191,7 @@ const FB = {
     return query.onSnapshot((qs) => {
       const m = {}; qs.forEach((d) => { m[d.id] = { ...d.data(), id: d.id }; });
       (this.parts[c] = this.parts[c] || {})[key] = m; blocked.delete(c); this.merge(c); if (after) after();
-    }, (e) => { console.warn(c, key, e); if (c !== "invites") blocked.add(c); schedule(); });
+    }, (e) => { console.warn(c, key, e); if (c !== "invites") { blocked.add(c); blockInfo[c] = e.code + (/https:\/\/\S+/.test(e.message || "") ? " " + e.message.match(/https:\/\/\S+/)[0] : ""); } schedule(); });
   },
   merge(c) { D[c] = Object.assign({}, ...Object.values(this.parts[c] || {})); schedule(); },
   // 내가 구성원인 프로젝트마다 글·채팅을 받아요 (구성원이 아니면 Firebase 규칙이 막아요)
@@ -202,6 +208,11 @@ const FB = {
     const uid = ME.uid; const all = ME.role === "admin" || ME.role === "exec"; const ws = [ME.storeId || "none", "every"];
     const add = (...a) => this.unsubs.push(this.sub(...a));
     const sync = () => this.syncProjectSubs();
+    // 알림 읽음 표시 (처음 쓰는 계정은 지금까지 것을 모두 읽음으로)
+    Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 });
+    const rref = this.fs.doc("work_reads/" + uid);
+    this.unsubs.push(rref.onSnapshot((d) => { if (!d.exists) { const v = { allAt: Date.now(), r: {} }; NOTI.reads = v; rref.set(v).catch(() => {}); } else NOTI.reads = d.data(); schedule(); }, () => { NOTI.reads = { allAt: Date.now(), r: {} }; schedule(); }));
+    setTimeout(() => { NOTI.ready = true; }, 4000);
     if (ME.role === "guest") { // 외부(거래처): 초대받은 프로젝트만
       add("projects", "mine", this.col("projects").where("members", "array-contains", uid), sync);
       this.listenUsers(); return;
@@ -252,6 +263,11 @@ const Store = {
   async user(uid, p) {
     if (MODE === "fb") return FB.fs.doc("users/" + uid).update(clean(p)).catch(fbErr);
     D.allUsers[uid] = { ...D.allUsers[uid], ...clean(p) }; D.users = Object.fromEntries(Object.entries(D.allUsers).filter(([, u]) => u.active !== false)); if (ME.uid === uid) ME = D.allUsers[uid]; Demo.save(); schedule();
+  },
+  // 알림 읽음 표시 (계정마다 work_reads/{uid})
+  async reads(patch, replace) {
+    if (MODE === "fb") { const ref = FB.fs.doc("work_reads/" + ME.uid); return (replace ? ref.set(patch) : ref.update(patch)).catch(() => ref.set({ allAt: 0, r: {} }, { merge: true }).then(() => ref.update(patch)).catch(() => {})); }
+    try { localStorage.setItem(Demo.key + "-reads-" + ME.uid, JSON.stringify(NOTI.reads)); } catch (e) { /* 무시 */ }
   },
   async invite(id, data) {
     if (MODE === "fb") return (data ? FB.fs.doc("work_invites/" + id).set(clean(data)) : FB.fs.doc("work_invites/" + id).delete()).catch(fbErr);
@@ -339,7 +355,7 @@ function seed() {
 // 화면 상태
 // ─────────────────────────────────────────────
 const ui = {
-  sideOpen: true, projView: "list", projTab: "feed", taskFilter: "all", myTaskOnly: true,
+  sideOpen: true, projView: (() => { try { return localStorage.getItem("gw-projView") || "grid"; } catch (e) { return "grid"; } })(), feedView: "list", feedFilter: "all", projTab: "feed", taskFilter: "all", myTaskOnly: true,
   compose: "post", draft: {}, calMonth: TODAY().slice(0, 7), calSel: TODAY(), calFilter: "all",
   apprTab: "todo", room: null, ws: "all", adminTab: "users", pop: null, salesDate: TODAY(), q: "", openComments: {},
 };
@@ -425,7 +441,74 @@ const app = $("#app");
 let rafId = 0;
 function schedule() { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(render); }
 let lastHash = null;
+// ─────────────────────────────────────────────
+// 알림: 내가 구성원인 프로젝트의 새 글·댓글 (내가 쓴 것 제외)
+// 읽음 표시는 계정마다 저장돼서 PC·휴대폰 어디서 봐도 같아요.
+// ─────────────────────────────────────────────
+const NOTI = { reads: null, known: null, ready: false, pill: 0, tab: "unread", filter: "" };
+const mentionsMe = (t) => { t = String(t || ""); return t.includes("@" + dn(ME)) || t.includes("@" + ME.name) || (firstName(dn(ME)) !== dn(ME) && t.includes("@" + firstName(dn(ME)))); };
+function notiItems() {
+  const items = []; const since = Date.now() - 30 * 864e5;
+  visiblePosts().forEach((x) => {
+    if (x.author !== ME.uid && x.at > since) items.push({ key: "p_" + x.id, at: x.at, uid: x.author, pid: x.projectId, postId: x.id, what: x.kind === "task" ? "업무" : x.kind === "event" ? "일정" : "글", text: x.title || x.body || "", mine: false, mention: mentionsMe(`${x.title} ${x.body}`) || (x.kind === "task" && x.assignee === ME.uid) });
+    (x.comments || []).forEach((c) => { if (c.uid !== ME.uid && c.at > since) items.push({ key: "c_" + c.id, at: c.at, uid: c.uid, pid: x.projectId, postId: x.id, what: "댓글", text: c.text, mine: x.author === ME.uid, mention: mentionsMe(c.text) }); });
+  });
+  return items.sort((a, b) => b.at - a.at);
+}
+const isRead = (it) => !NOTI.reads || it.at <= (NOTI.reads.allAt || 0) || !!(NOTI.reads.r || {})[it.key];
+const unreadItems = () => notiItems().filter((it) => !isRead(it));
+const unreadByProject = () => { const m = {}; unreadItems().forEach((it) => { m[it.pid] = (m[it.pid] || 0) + 1; }); return m; };
+function markRead(keys) {
+  keys = keys.filter((k) => !(NOTI.reads.r || {})[k]); if (!keys.length) return;
+  const now = Date.now(); NOTI.reads.r = { ...(NOTI.reads.r || {}) }; keys.forEach((k) => { NOTI.reads.r[k] = now; });
+  Store.reads(Object.fromEntries(keys.map((k) => ["r." + k, now])));
+}
+function markAllRead() { NOTI.reads = { allAt: Date.now(), r: {} }; Store.reads({ allAt: NOTI.reads.allAt, r: {} }, true); }
+// 새로 들어온 알림: "새 글 업데이트" 표시 + PC·휴대폰 알림창
+function checkNew() {
+  if (!ME || !NOTI.reads) return;
+  const items = unreadItems(); const keys = new Set(items.map((it) => it.key));
+  if (NOTI.ready && NOTI.known) {
+    const fresh = items.filter((it) => !NOTI.known.has(it.key) && Date.now() - it.at < 10 * 60e3);
+    if (fresh.length) { NOTI.pill += fresh.length; fresh.slice(0, 3).forEach(osNotify); }
+  }
+  NOTI.known = keys;
+}
+function osNotify(it) {
+  try {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const p = D.projects[it.pid] || {}; const title = p.name || CFG.appName;
+    const body = `${uName(it.uid)}님의 ${it.what} 등록\n${String(it.text).slice(0, 80)}`; const url = `${location.pathname}#/project/${it.pid}`;
+    const opt = { body, icon: "icon-192.png", badge: "icon-192.png", tag: it.key, data: { url } };
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then((r) => r.showNotification(title, opt)).catch(() => {});
+    else { const n = new Notification(title, opt); n.onclick = () => { window.focus(); location.hash = `#/project/${it.pid}`; n.close(); }; }
+  } catch (e) { /* 알림을 못 띄우는 기기 */ }
+}
+function notiPanel() {
+  const all = notiItems(); const un = all.filter((it) => !isRead(it));
+  let list = NOTI.tab === "unread" ? un : all;
+  if (NOTI.filter === "mention") list = list.filter((it) => it.mention); else if (NOTI.filter === "mine") list = list.filter((it) => it.mine);
+  const appr = vis("approvals").filter(myTurn);
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  return `<div class="card dropdown noti">
+    <div class="row" style="padding:4px 8px 0"><b style="font-size:17px" class="grow">알림</b>${un.length ? `<button class="link" data-act="readAll">모두읽음</button>` : ""}</div>
+    <div class="tabs" style="margin:6px 4px 8px"><button class="${NOTI.tab === "unread" ? "on" : ""}" data-act="notiTab" data-v="unread">미확인 ${un.length || ""}</button><button class="${NOTI.tab === "all" ? "on" : ""}" data-act="notiTab" data-v="all">전체</button></div>
+    <div class="row" style="gap:6px;padding:0 6px 8px;flex-wrap:wrap">${[["mention", "나를 언급"], ["mine", "내 게시물"]].map(([k, l]) => `<button class="chip ${NOTI.filter === k ? "accent" : ""}" style="cursor:pointer" data-act="notiFilter" data-v="${k}">${l}</button>`).join("")}</div>
+    <div class="noti-list">
+      ${(NOTI.filter ? [] : appr).map((a) => `<a class="noti-it unread" href="#/approval" data-act="openAppr" data-id="${a.id}"><span class="avatar" style="background:#1aa37a">결재</span><div class="grow"><div class="t">전자결재 · 내 차례</div><div class="s"><b>${esc(uName(a.author))}</b>님의 ${esc(a.type)}</div><div class="x">${esc(a.title)}</div></div></a>`).join("")}
+      ${list.slice(0, 80).map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" href="#/project/${it.pid}" data-act="openNoti" data-key="${it.key}" data-pid="${it.pid}" data-post="${it.postId}">${avatar(it.uid)}<div class="grow"><div class="t ellipsis">${esc((D.projects[it.pid] || {}).name || "")}</div><div class="s">${esc(uName(it.uid))}님의 ${it.what} 등록${it.mention ? ' <span class="chip accent" style="font-size:10.5px;padding:0 6px">나</span>' : ""}</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">${ago(it.at)}</span></a>`).join("") || (appr.length ? "" : `<div class="empty">${NOTI.tab === "unread" ? "새 알림이 없어요" : "알림이 없어요"}</div>`)}
+    </div>
+    ${perm === "default" ? `<button class="btn sm" style="margin:8px 6px 4px;width:calc(100% - 12px);justify-content:center" data-act="osPerm">🔔 이 기기에서 알림창 받기</button>` : perm === "denied" ? `<p class="muted" style="font-size:12px;margin:8px 8px 2px">이 기기에서 알림창이 꺼져 있어요. 브라우저 설정에서 허용해 주세요.</p>` : ""}
+  </div>`;
+}
+const ago = (ts) => { const m = Math.floor((Date.now() - ts) / 60e3); if (m < 1) return "방금 전"; if (m < 60) return `${m}분 전`; const h = Math.floor(m / 60); if (h < 24) return `${h}시간 전`; const d = Math.floor(h / 24); return d < 7 ? `${d}일 전` : fmtDate(ymd(new Date(ts))); };
+
 function render() {
+  if (ME && NOTI.reads) {
+    // 프로젝트를 열어 보면 그 프로젝트 알림은 읽음
+    const rr = route(); if (rr.name === "project" && isMember(D.projects[rr.id])) markRead(unreadItems().filter((it) => it.pid === rr.id).map((it) => it.key));
+    checkNew();
+  }
   if (!ME) { app.innerHTML = route().name === "join" ? joinView(route().id) : authReady ? loginView() : '<div class="boot">불러오는 중…</div>'; return; }
   const r = route();
   // 다시 그려도 입력 중인 글자·커서가 사라지지 않게
@@ -439,6 +522,8 @@ function render() {
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(...sel); } catch (e) { /* 무시 */ } } }
   if (same) { const c = $(".content", app); if (c) c.scrollTop = sc; window.scrollTo(0, wsc); } else { window.scrollTo(0, 0); }
   const msgsEl = $(".chat-msgs", app); if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+  if (ui.modalPost) { const m = document.getElementById("post-modal"); const x = D.posts[ui.modalPost]; if (m && x) { const ae = document.activeElement; const keep = ae && m.contains(ae) && ae.id ? [ae.id, ae.value] : null; m.innerHTML = postView(x); if (keep) { const el = document.getElementById(keep[0]); if (el) { el.value = keep[1]; el.focus(); } } } else if (!m) ui.modalPost = null; else if (!x) closeModal(); }
+  if (ui.scrollPost) { const t = document.getElementById("post-" + ui.scrollPost); ui.scrollPost = null; if (t) { t.scrollIntoView({ block: "center" }); t.classList.add("flash"); } }
 }
 
 const NAV = [
@@ -455,7 +540,7 @@ const navOn = (k, r) => (r.name === k || (k === "projects" && r.name === "projec
 
 function shell(r) {
   const apprCount = vis("approvals").filter(myTurn).length;
-  const notifCount = apprCount + myOpenTasks().filter((x) => x.status === "요청").length;
+  const unreadN = NOTI.reads ? unreadItems().length : 0; const notifCount = apprCount + unreadN;
   const proj = r.name === "project" ? D.projects[r.id] : null;
   const mTitle = proj ? proj.name : r.name === "chat" && ui.room && isMobile() ? roomName(ui.room) : TITLES[r.name] || CFG.appName;
   const mBack = !!proj || (r.name === "chat" && ui.room && isMobile());
@@ -465,7 +550,7 @@ function shell(r) {
   <div class="shell ${ui.sideOpen ? "" : "side-closed"}">
     <nav class="rail">
       <a class="rail-logo" href="#/" title="${esc(CFG.appName)}"><img src="icon-192.png" alt=""></a>
-      ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : ""}</a>`).join("")}
+      ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : n.k === "projects" && unreadN ? `<span class="badge" style="top:4px;right:8px">${unreadN > 99 ? "99+" : unreadN}</span>` : ""}</a>`).join("")}
       ${isGuest() ? "" : worklogLink("", `${ic("book")}<span>업무일지</span>`)}
       <span class="spacer"></span>
       <a href="#/" data-act="logout" title="로그아웃">${ic("out")}<span>로그아웃</span></a>
@@ -486,6 +571,7 @@ function shell(r) {
         <button class="icon-btn" data-act="pop" data-pop="me">${avatar(ME.uid, "sm")}</button>
       </header>
       ${ui.pop ? popView() : ""}
+      ${NOTI.pill ? `<button class="new-pill" data-act="pillClick">↑ 새 글 업데이트</button>` : ""}
       <div class="content">${MODE === "demo" ? `<div class="demo-bar">체험판이에요. 데이터는 이 브라우저에만 저장되고 다른 사람과 공유되지 않아요. <button class="link" data-act="logout">로그인 화면으로</button></div>` : ""}${blockedNote()}${pageView(r)}</div>
     </div>
   </div>
@@ -497,11 +583,13 @@ function shell(r) {
 function blockedNote() {
   const cs = COLLS.filter((c) => blocked.has(c));
   if (!cs.length) return "";
-  return `<div class="warn-bar">⚠️ 데이터를 읽을 권한이 없어요 (${cs.map((c) => "work_" + c).join(", ")}). Firebase 콘솔 → Firestore → 규칙에 꽃밥워크 규칙을 추가해 주세요. (README 참고)</div>`;
+  const idx = cs.map((c) => blockInfo[c] || "").find((v) => v.startsWith("failed-precondition") && v.includes("https://"));
+  if (idx) return `<div class="warn-bar">⚠️ Firebase에 조회용 색인이 하나 더 필요해요. <a href="${esc(idx.split(" ")[1])}" target="_blank" rel="noopener" style="text-decoration:underline">여기를 눌러 색인 만들기</a> → 만들기 버튼 → 몇 분 뒤 <button class="link" data-act="relisten">다시 불러오기</button></div>`;
+  return `<div class="warn-bar">⚠️ 데이터를 읽을 권한이 없어요 (${cs.map((c) => "work_" + c).join(", ")} · ${esc(cs.map((c) => (blockInfo[c] || "").split(" ")[0]).filter(Boolean).join(", "))}). 최신 Firebase 규칙을 게시했는지 확인하고 <button class="link" data-act="relisten">다시 불러오기</button>를 눌러 주세요.</div>`;
 }
 
 function sideView(r) {
-  const favs = myProjects().filter(isFav);
+  const favs = myProjects().filter(isFav); const unb = NOTI.reads ? unreadByProject() : {};
   const recent = myProjects().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, 6);
   const item = (h, i, t, on, extra = "") => `<a href="${h}" class="${on ? "on" : ""}">${ic(i)}<span class="grow">${t}</span>${extra}</a>`;
   const apprCount = vis("approvals").filter(myTurn).length;
@@ -520,9 +608,9 @@ function sideView(r) {
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리", r.name === "admin") : ""}
       ${worklogLink("", `${ic("book")}<span class="grow">업무일지</span><span class="muted" style="display:grid">${ic("ext")}</span>`)}
     </nav>`}
-    ${favs.length ? `<div class="side-sec">즐겨찾기</div><nav class="side-proj">${favs.map((p) => `<a href="#/project/${p.id}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</a>`).join("")}</nav>` : ""}
+    ${favs.length ? `<div class="side-sec">즐겨찾기</div><nav class="side-proj">${favs.map((p) => `<a href="#/project/${p.id}"><span class="dot" style="background:${p.color}"></span><span class="grow ellipsis">${esc(p.name)}</span>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}</a>`).join("")}</nav>` : ""}
     <div class="side-sec">최근 업데이트</div>
-    <nav class="side-proj">${recent.map((p) => `<a href="#/project/${p.id}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</a>`).join("") || '<span class="muted" style="padding:6px 10px;font-size:13px">아직 없어요</span>'}</nav>
+    <nav class="side-proj">${recent.map((p) => `<a href="#/project/${p.id}"><span class="dot" style="background:${p.color}"></span><span class="grow ellipsis">${esc(p.name)}</span>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}</a>`).join("") || '<span class="muted" style="padding:6px 10px;font-size:13px">아직 없어요</span>'}</nav>
     <div class="side-foot">${esc(CFG.appName)} v${esc(CFG.version)}${MODE === "demo" ? " · 체험판" : ""}</div>`;
 }
 
@@ -535,6 +623,7 @@ function popView() {
       <button data-act="logout">${ic("out")} 로그아웃</button>
     </div>`;
   }
+  return notiPanel();
   const appr = vis("approvals").filter(myTurn);
   const done = vis("approvals").filter((a) => a.author === ME.uid && a.status !== "pending").sort((a, b) => b.at - a.at).slice(0, 3);
   const tasks = myOpenTasks().filter((x) => x.status === "요청");
@@ -636,13 +725,16 @@ const kindChip = (x) => (x.kind === "task" ? '<span class="chip accent">업무</
 
 // ── 프로젝트 목록 ──
 function projectsView() {
+  const unb = NOTI.reads ? unreadByProject() : {};
   const mine = myProjects(); const favs = mine.filter(isFav); const rest = mine.filter((p) => !isFav(p)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   const others = vis("projects").filter((p) => !isMember(p));
   const row = (p, join) => ui.projView === "grid"
-    ? `<div class="card proj-card"><div class="row"><span class="proj-sq" style="background:${p.color}"></span><span class="grow"></span>${join ? "" : starBtn(p)}</div><a href="#/project/${p.id}" class="name" style="font-weight:800">${esc(p.name)}</a><div class="muted" style="font-size:13px">${esc(p.desc || "")}</div><div class="row" style="margin-top:auto"><span class="cnt muted" style="font-size:13px">${ic("users").replace("<svg", '<svg width="14" height="14"')} ${(p.members || []).length}명</span><span class="grow"></span>${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : ""}</div></div>`
-    : `<div class="proj-row"><span class="proj-sq" style="background:${p.color}"></span>${join ? "" : starBtn(p)}<a href="#/project/${p.id}" class="grow ellipsis"><span class="name">${esc(p.name)}</span> <span class="cnt">· ${(p.members || []).length}명</span></a>${p.open ? "" : `<span class="muted hide-m" title="비공개" style="display:grid;width:18px">${ic("lock")}</span>`}${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : ""}</div>`;
-  const wrap = (list, join) => (ui.projView === "grid" ? `<div class="proj-grid">${list.map((p) => row(p, join)).join("")}</div>` : list.map((p) => row(p, join)).join(""));
-  return `<div class="page" style="max-width:1000px">
+    ? `<div class="pcard" style="--c:${p.color}" data-act="go" data-h="#/project/${p.id}"><div class="row">${join ? '<span style="height:26px"></span>' : starBtn(p)}<span class="grow"></span>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}</div>
+      <div class="pname">${esc(p.name)}</div>
+      <div class="row pfoot"><span style="display:grid;width:15px">${ic("user")}</span>${(p.members || []).length}<span class="grow"></span>${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : `<span title="${p.open ? "회사 공개" : "비공개"}" style="display:grid;width:17px">${ic(p.open ? "building" : "lock")}</span>`}</div></div>`
+    : `<div class="proj-row"><span class="proj-sq" style="background:${p.color}"></span>${join ? "" : starBtn(p)}<a href="#/project/${p.id}" class="grow ellipsis"><span class="name">${esc(p.name)}</span> <span class="cnt">· ${(p.members || []).length}명</span></a>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}${p.open ? "" : `<span class="muted hide-m" title="비공개" style="display:grid;width:18px">${ic("lock")}</span>`}${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : ""}</div>`;
+  const wrap = (list, join) => (ui.projView === "grid" ? `<div class="pgrid">${list.map((p) => row(p, join)).join("")}</div>` : list.map((p) => row(p, join)).join(""));
+  return `<div class="page" style="max-width:1200px">
     <div class="page-head"><h1 class="hide-m">내 프로젝트</h1><span class="grow hide-pc"></span>
       <div class="row"><div class="seg"><button class="${ui.projView === "list" ? "on" : ""}" data-act="projView" data-v="list">목록</button><button class="${ui.projView === "grid" ? "on" : ""}" data-act="projView" data-v="grid">카드</button></div>
       ${isRealAdmin() ? `<button class="btn" data-act="flowImport">플로우에서 옮기기</button>` : ""}
@@ -658,41 +750,66 @@ const starBtn = (p) => `<button class="star ${isFav(p) ? "on" : ""}" data-act="f
 function projectView(pid) {
   const p = D.projects[pid];
   if (!p) return `<div class="empty">프로젝트를 찾을 수 없어요. <a class="link" href="#/projects">목록으로</a></div>`;
-  if (!canSee(p)) return `<div class="empty">비공개 프로젝트예요. 참여자만 볼 수 있어요.</div>`;
-  const member = (p.members || []).includes(ME.uid);
+  if (!canSee(p)) return `<div class="empty">비공개 프로젝트예요. 구성원만 볼 수 있어요.</div>`;
+  const member = isMember(p);
   const posts = projPosts(pid);
-  const tabs = [["feed", "피드"], ["tasks", "업무"], ["events", "일정"], ["members", "구성원"]];
+  const pn = NOTI.reads ? notiItems().filter((it) => it.pid === pid) : [];
+  const tabs = [["feed", "피드"], ["tasks", "업무"], ["events", "캘린더"], ["files", "파일"], ["noti", "알림"], ["members", "구성원"]];
   let body = "";
-  if (ui.projTab === "feed") {
+  if (!member) {
+    body = `<div class="card" style="padding:28px;text-align:center">${p.open ? "회사 공개 프로젝트예요. 참여하면 글을 보고 쓸 수 있어요." : "구성원만 글을 볼 수 있어요."}<div style="margin-top:12px">${p.open || isAdmin() ? `<button class="btn primary" data-act="joinProject" data-id="${p.id}">참여하기</button>` : ""}</div></div>`;
+  } else if (ui.projTab === "feed") {
     const pinned = posts.filter((x) => x.pinned);
-    body = `${member ? composerView(p) : `<div class="card row" style="padding:16px;margin-bottom:16px">참여하면 글을 쓸 수 있어요. <button class="btn sm primary" data-act="joinProject" data-id="${p.id}">참여하기</button></div>`}
-      ${pinned.length ? `<div class="row" style="margin-bottom:8px"><b>상단고정</b><span class="muted">${pinned.length}</span></div><div class="pinned">${pinned.map((x) => `<a href="#post-${x.id}" data-act="scrollTo" data-id="post-${x.id}">${ic("pin").replace("<svg", '<svg width="15" height="15" style="color:var(--accent)"')} <span class="ellipsis">${esc(x.title || x.body)}</span></a>`).join("")}</div>` : ""}
-      ${posts.map(postView).join("") || '<div class="empty">첫 글을 남겨 보세요!</div>'}`;
+    const list = posts.filter((x) => ui.feedFilter === "all" || x.kind === ui.feedFilter);
+    body = `${composerView(p)}
+      <div class="feed-bar"><b>상단고정</b><span class="muted">${pinned.length}</span>
+        <select class="input feed-filter" data-act-change="feedFilter">${[["all", "전체"], ["post", "글"], ["task", "업무"], ["event", "일정"]].map(([k, l]) => `<option value="${k}" ${ui.feedFilter === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <span class="grow"></span><div class="seg"><button class="${ui.feedView === "detail" ? "on" : ""}" data-act="feedView" data-v="detail" title="자세히">자세히</button><button class="${ui.feedView === "list" ? "on" : ""}" data-act="feedView" data-v="list" title="목록">목록</button></div></div>
+      ${pinned.length ? `<div class="pinned">${pinned.map((x) => `<a data-act="openPost" data-id="${x.id}">${ic("pin").replace("<svg", '<svg width="15" height="15" style="color:var(--accent)"')} <span class="ellipsis">${esc(x.title || x.body)}</span></a>`).join("")}</div>` : ""}
+      ${ui.feedView === "list" ? (list.length ? `<div class="card flist">${list.map(feedRow).join("")}</div>` : '<div class="empty">첫 글을 남겨 보세요!</div>') : list.map(postView).join("") || '<div class="empty">첫 글을 남겨 보세요!</div>'}`;
   } else if (ui.projTab === "tasks") {
     body = taskTable(posts.filter((x) => x.kind === "task"), false);
   } else if (ui.projTab === "events") {
     const evs = posts.filter((x) => x.kind === "event").sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-    body = `<div class="card card-body" style="padding-top:12px">${evs.map((x) => `<div class="list-item"><div style="min-width:90px"><b>${x.date ? fmtDate(x.date) : "-"}</b><div class="sub">${esc(x.time || "")}</div></div><div class="grow"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.body || "")}</div></div>${x.date && x.date < TODAY() ? '<span class="chip gray">지남</span>' : ""}</div>`).join("") || '<div class="empty">등록된 일정이 없어요. 피드에서 "일정"으로 글을 쓰면 여기와 캘린더에 함께 보여요.</div>'}</div>`;
+    body = `<div class="card card-body" style="padding-top:12px">${evs.map((x) => `<div class="list-item" data-act="openPost" data-id="${x.id}" style="cursor:pointer"><div style="min-width:90px"><b>${x.date ? fmtDate(x.date) : "-"}</b><div class="sub">${esc(x.time || "")}</div></div><div class="grow"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.body || "")}</div></div>${x.date && x.date < TODAY() ? '<span class="chip gray">지남</span>' : ""}</div>`).join("") || '<div class="empty">등록된 일정이 없어요. 피드에서 "일정"으로 글을 쓰면 여기와 캘린더에 함께 보여요.</div>'}</div>`;
+  } else if (ui.projTab === "files") {
+    const links = []; posts.forEach((x) => [x.body, ...(x.comments || []).map((c) => c.text)].forEach((t) => (String(t || "").match(/https?:\/\/[^\s<]+/g) || []).forEach((u) => links.push({ u, x }))));
+    body = `<div class="card card-body" style="padding-top:12px"><p class="muted" style="font-size:13px">파일 올리기는 준비 중이에요. 지금은 글과 댓글에 붙인 링크(구글 드라이브 등)를 모아 보여줘요.</p>${links.map(({ u, x }) => `<div class="list-item"><span style="display:grid;width:20px;color:var(--muted)">${ic("file")}</span><div class="grow"><a href="${esc(u)}" target="_blank" rel="noopener" class="title ellipsis" style="display:block;color:var(--accent)">${esc(u)}</a><div class="sub">${esc(uName(x.author))} · ${fmtTime(x.at)}</div></div></div>`).join("") || '<div class="empty">아직 모인 링크가 없어요</div>'}</div>`;
+  } else if (ui.projTab === "noti") {
+    body = `<div class="card card-body" style="padding-top:8px">${pn.map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" data-act="openPost" data-id="${it.postId}">${avatar(it.uid)}<div class="grow"><div class="s">${esc(uName(it.uid))}님의 ${it.what} 등록</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px">${ago(it.at)}</span></a>`).join("") || '<div class="empty">이 프로젝트의 알림이 없어요</div>'}</div>`;
   } else {
     body = `<div class="card card-body" style="padding-top:12px">${memberList(p)}</div>`;
   }
+  const ms = (p.members || []);
   return `<div class="page">
-    <div class="proj-head"><span class="big-sq" style="background:${p.color}"></span>${member ? starBtn(p) : ""}<h1 class="grow">${esc(p.name)}</h1>
-      <span class="chip ${p.open ? "good" : "gray"} hide-m">${p.open ? "회사 공개" : "비공개"}</span>
-      ${member && !isGuest() ? `<button class="btn sm" data-act="editProject" data-id="${p.id}">설정</button>` : ""}
-      ${member && !isGuest() ? `<button class="btn sm primary" data-act="invite" data-id="${p.id}">${ic("plus").replace("<svg", '<svg width="14" height="14"')} 초대</button>` : ""}</div>
-    ${p.desc ? `<p class="proj-desc">${esc(p.desc)}</p>` : '<div style="height:12px"></div>'}
-    <div class="tabs">${tabs.map(([k, t]) => `<button class="${ui.projTab === k ? "on" : ""}" data-act="projTab" data-v="${k}">${t}${k === "tasks" ? ` <span class="muted">${posts.filter((x) => x.kind === "task").length}</span>` : ""}</button>`).join("")}</div>
+    <div class="proj-head"><span class="big-sq" style="background:${p.color}"></span>${member ? starBtn(p) : ""}
+      <div class="grow" style="min-width:0"><h1>${esc(p.name)} <span class="chip ${p.open ? "good" : "gray"} hide-m" style="vertical-align:middle">${p.open ? "회사 공개" : "비공개"}</span></h1>${p.desc ? `<p class="proj-desc">${esc(p.desc)}</p>` : ""}</div>
+      <button class="mstack hide-m" data-act="projMembers" data-id="${p.id}">${ms.slice(0, 3).map((u) => avatar(u, "sm")).join("")}${ms.length > 3 ? `<span class="muted" style="font-size:12px;margin-left:4px">+${ms.length - 3}</span>` : ""}<span style="display:grid;width:16px;margin-left:4px;color:var(--muted)">${ic("chev")}</span></button>
+      ${member && !isGuest() ? `<button class="btn primary" data-act="invite" data-id="${p.id}">${ic("plus")} 초대하기</button><button class="icon-btn" data-act="editProject" data-id="${p.id}" title="프로젝트 설정">${ic("more")}</button>` : ""}</div>
+    <div class="tabs">${tabs.filter(([k]) => member || k === "feed").map(([k, t]) => `<button class="${ui.projTab === k ? "on" : ""} ${k === "members" ? "hide-pc" : ""}" data-act="projTab" data-v="${k}">${t}${k === "tasks" ? ` <span class="muted">${posts.filter((x) => x.kind === "task").length}</span>` : k === "noti" && pn.filter((it) => !isRead(it)).length ? ` <span class="cnt-b">${pn.filter((it) => !isRead(it)).length}</span>` : ""}</button>`).join("")}</div>
     <div class="proj-layout"><div>${body}</div>
-      <aside class="card member-panel hide-m"><div class="card-head"><h3>구성원 ${(p.members || []).length}</h3></div><div class="card-body">${memberList(p)}</div>
-      <div style="display:flex;border-top:1px solid var(--line)"><button class="btn" style="flex:1;border:0;border-radius:0 0 0 14px;justify-content:center" data-act="go" data-h="#/chat" data-room="${p.id}">${ic("chat").replace("<svg", '<svg width="16" height="16"')} 채팅</button></div></aside>
+      <aside class="card member-panel hide-m"><div class="card-head"><h3>구성원 ${ms.length}</h3></div><div class="card-body">${memberList(p)}</div>
+      ${member ? `<div style="display:flex;border-top:1px solid var(--line)"><button class="btn" style="flex:1;border:0;border-radius:0 0 14px 14px;justify-content:center" data-act="go" data-h="#/chat" data-room="${p.id}">${ic("chat")} 채팅</button></div>` : ""}</aside>
     </div></div>`;
 }
+// 목록 보기 한 줄 (플로우처럼 제목 · 작성자 · 시간)
+function feedRow(x) {
+  const un = NOTI.reads && !isRead({ key: "p_" + x.id, at: x.at }) && x.author !== ME.uid;
+  return `<div class="frow ${un ? "unread" : ""}" data-act="openPost" data-id="${x.id}"><span class="fic">${ic(x.kind === "task" ? "task" : x.kind === "event" ? "cal" : "text")}</span>
+    <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>` : ""}</div>
+    <div class="fs">${esc(uName(x.author))} ${fmtTime(x.at)}</div></div></div>`;
+}
+function postModal(x) {
+  return `<div class="modal-head"><h3 class="ellipsis">${esc((D.projects[x.projectId] || {}).name || "")}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body" id="post-modal">${postView(x)}</div>`;
+}
 function memberList(p) {
-  const ms = (p.members || []).map(user).sort((a, b) => (a.uid === p.owner ? -1 : b.uid === p.owner ? 1 : 0) || ((a.role === "guest") - (b.role === "guest")));
+  const ms = (p.members || []).map(user);
   const pend = isGuest() ? [] : Object.values(D.invites || {}).filter((v) => v.projectId === p.id && !v.used && v.expiresAt >= Date.now());
-  return ms.map((u) => `<div class="member">${avatar(u.uid)}<div class="grow"><div class="n">${esc(dn(u))}${u.uid === ME.uid ? " (나)" : ""}${u.uid === p.owner ? ' <span class="chip accent" style="font-size:11px">관리자</span>' : ""}${u.role === "guest" ? ' <span class="chip warn" style="font-size:11px">외부</span>' : ""}</div><div class="r">${esc(roleText(u))}</div></div></div>`).join("")
-    + pend.map((v) => `<div class="member" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="n">${esc(v.displayName)} <span class="chip gray" style="font-size:11px">초대 중</span></div><div class="r">외부 · ${esc(v.title || "")}</div></div></div>`).join("");
+  const one = (u) => `<div class="member">${avatar(u.uid)}<div class="grow"><div class="n">${esc(dn(u))}${u.uid === ME.uid ? " (나)" : ""} <span class="muted" style="font-weight:400;font-size:12.5px">${esc(u.role === "guest" ? "" : u.title || "")}</span></div><div class="r">${esc(u.role === "guest" ? u.title || "외부" : [CFG.company, u.dept || storeName(u.storeId)].filter(Boolean).join(" "))}</div></div>${u.uid !== ME.uid && isMember(p) ? `<button class="icon-btn" data-act="go" data-h="#/chat" data-room="${p.id}" title="채팅" style="color:var(--muted)">${ic("chat")}</button>` : ""}</div>`;
+  const grp = (t, list) => (list.length ? `<div class="mgrp">${t} <span class="muted">(${list.length})</span></div>${list.join("")}` : "");
+  return grp("프로젝트 관리자", ms.filter((u) => u.uid === p.owner).map(one))
+    + grp("임직원", ms.filter((u) => u.uid !== p.owner && u.role !== "guest").map(one))
+    + grp("외부인", [...ms.filter((u) => u.uid !== p.owner && u.role === "guest").map(one), ...pend.map((v) => `<div class="member" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="n">${esc(v.displayName)} <span class="chip gray" style="font-size:11px">초대 중</span></div><div class="r">${esc(v.title || "외부")}</div></div></div>`)]);
 }
 function composerView(p) {
   const t = ui.compose; const dr = ui.draft;
@@ -1089,7 +1206,7 @@ function loginView() {
 // ─────────────────────────────────────────────
 const modalRoot = $("#modal-root");
 function openModal(html) { modalRoot.innerHTML = `<div class="modal-bg" data-act="modalBg"><div class="modal" role="dialog">${html}</div></div>`; const f = $("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea", modalRoot); if (f && !isMobile()) f.focus(); }
-function closeModal() { modalRoot.innerHTML = ""; }
+function closeModal() { modalRoot.innerHTML = ""; ui.modalPost = null; }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2400); }
 
 function userChecks(name, selected, lock = [], sid = "all") {
@@ -1151,11 +1268,18 @@ const A = {
   go: (el) => { if (el.dataset.room) ui.room = el.dataset.room; go(el.dataset.h); },
   mback: () => { const r = route(); if (r.name === "chat" && ui.room) { ui.room = null; schedule(); } else if (history.length > 1) history.back(); else go("#/projects"); },
   toggleSide: () => { ui.sideOpen = !ui.sideOpen; schedule(); },
-  pop: (el) => { ui.pop = ui.pop === el.dataset.pop ? null : el.dataset.pop; schedule(); },
+  relisten: () => { blocked.clear(); if (MODE === "fb") FB.listen(); toast("다시 불러오는 중…"); schedule(); },
+  notiTab: (el) => { NOTI.tab = el.dataset.v; schedule(); },
+  notiFilter: (el) => { NOTI.filter = NOTI.filter === el.dataset.v ? "" : el.dataset.v; schedule(); },
+  readAll: () => { markAllRead(); NOTI.pill = 0; schedule(); },
+  openNoti: (el, ev) => { ev.preventDefault(); markRead([el.dataset.key]); ui.pop = null; NOTI.pill = 0; ui.projTab = "feed"; ui.scrollPost = el.dataset.post; go("#/project/" + el.dataset.pid); schedule(); },
+  pillClick: () => { NOTI.pill = 0; ui.pop = "notif"; NOTI.tab = "unread"; schedule(); },
+  osPerm: async () => { try { const r = await Notification.requestPermission(); toast(r === "granted" ? "이제 새 글이 오면 알림창으로 알려 드려요" : "알림창을 허용하지 않았어요"); } catch (e) { toast("이 기기는 알림창을 지원하지 않아요"); } schedule(); },
+  pop: (el) => { if (el.dataset.pop === "notif") NOTI.pill = 0; ui.pop = ui.pop === el.dataset.pop ? null : el.dataset.pop; schedule(); },
   switchUser: (el) => { ui.pop = null; Demo.switchUser(el.dataset.uid); toast(`${uName(el.dataset.uid)}님으로 보는 중`); },
   resetDemo: () => { if (confirm("체험판 데이터를 처음 상태로 되돌릴까요?")) { ui.pop = null; Demo.reset(); } },
   demo: () => { MODE = "demo"; Demo.start(); schedule(); },
-  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
+  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 }); if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
   newProject: (el, ev) => { ev.preventDefault(); openModal(projectForm()); },
   editProject: (el) => openModal(projectForm(D.projects[el.dataset.id])),
   fav: (el) => { const p = D.projects[el.dataset.id]; const f = new Set(p.fav || []); f.has(ME.uid) ? f.delete(ME.uid) : f.add(ME.uid); Store.patch("projects", p.id, { fav: [...f] }); },
@@ -1167,7 +1291,11 @@ const A = {
     <form data-form="guestInvite" data-id="${p.id}" style="border-top:1px solid var(--line)"><div class="modal-body"><div class="field" style="margin-bottom:6px"><label>외부인 초대 (거래처·협력사)</label><p class="muted" style="margin:0;font-size:13px">초대 링크를 보내면 아이디·비밀번호를 정해 가입하고, <b>이 프로젝트만</b> 볼 수 있어요.</p></div>
       <div class="grid2"><div class="field"><label>이름</label><input name="displayName" required placeholder="예: 김거래"></div><div class="field"><label>회사</label><input name="title" placeholder="예: 프리키컴퍼니"></div></div></div>
       <div class="modal-foot"><button class="btn">초대 링크 만들기</button></div></form>`); },
-  projView: (el) => { ui.projView = el.dataset.v; schedule(); },
+  projView: (el) => { ui.projView = el.dataset.v; try { localStorage.setItem("gw-projView", ui.projView); } catch (e) { /* 무시 */ } schedule(); },
+  feedView: (el) => { ui.feedView = el.dataset.v; schedule(); },
+  feedFilter: (el) => { ui.feedFilter = el.value; schedule(); },
+  openPost: (el) => { const x = D.posts[el.dataset.id]; if (!x) return; ui.modalPost = x.id; ui.openComments[x.id] = true; openModal(postModal(x)); markRead(["p_" + x.id, ...(x.comments || []).map((c) => "c_" + c.id)]); },
+  projMembers: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 ${(p.members || []).length}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body">${memberList(p)}</div><div class="modal-foot">${isGuest() ? "" : `<button class="btn primary" data-act="invite" data-id="${p.id}">초대하기</button>`}</div>`); },
   projTab: (el) => { ui.projTab = el.dataset.v; schedule(); },
   compose: (el) => { ui.compose = el.dataset.v; schedule(); },
   taskStatus: (el) => Store.patch("posts", el.dataset.id, { status: el.dataset.v || el.value }),
