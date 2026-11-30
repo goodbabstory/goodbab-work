@@ -199,6 +199,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 전자결재 양식: 직원은 보고, 관리자만 만들고 고쳐요
+    match /work_forms/{id} {
+      allow read: if employee();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
     // 앱을 닫아도 오는 알림(푸시)을 받을 기기 목록: 본인 것만
     match /work_tokens/{uid} {
       allow read, write: if active() && me() == uid;

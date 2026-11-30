@@ -12,6 +12,17 @@ service firebase.storage {
       return active() && firestore.exists(/databases/(default)/documents/work_projects/$(pid))
         && me() in firestore.get(/databases/(default)/documents/work_projects/$(pid)).data.members;
     }
+    // 전자결재 첨부파일: 기안자·결재선·참조·담당, 관리자·임원만
+    function role() { return firestore.get(/databases/(default)/documents/users/$(me())).data.role; }
+    function appr(aid) { return firestore.get(/databases/(default)/documents/work_approvals/$(aid)).data; }
+    match /work_appr/{aid}/{name} {
+      allow read: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid))
+        && (appr(aid).author == me() || me() in appr(aid).approvers || role() in ['admin', 'exec']);
+      allow create: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid))
+        && appr(aid).author == me() && request.resource.size < 50 * 1024 * 1024;
+      allow delete: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid)) && appr(aid).author == me();
+      allow update: if false;
+    }
     match /work_files/{pid}/{post}/{name} {
       allow read: if memberOf(pid);
       allow create: if memberOf(pid) && request.resource.size < 50 * 1024 * 1024;
