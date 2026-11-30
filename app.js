@@ -726,6 +726,7 @@ function popView() {
     return `<div class="card dropdown">
       <div class="row" style="padding:8px 10px 12px">${avatar(ME.uid, "lg")}<div><b>${esc(dn(ME))}</b><div class="muted" style="font-size:13px">${esc(roleText(ME))}</div></div></div>
       ${others.length ? `<div class="muted" style="font-size:12px;padding:4px 10px">체험판: 다른 사람으로 보기</div>${others.map((u) => `<button data-act="switchUser" data-uid="${u.uid}">${avatar(u.uid, "sm")} ${esc(dn(u))} <span class="muted" style="font-size:12px">${esc(u.title || "")}</span></button>`).join("")}<button data-act="resetDemo">↺ 체험판 처음 상태로</button>` : ""}
+      <button data-act="hardReload">↻ 최신 버전으로 새로고침</button>
       <button data-act="logout">${ic("out")} 로그아웃</button>
     </div>`;
   }
@@ -1493,6 +1494,7 @@ function moreView() {
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리") : ""}
     </div>
     <div class="card card-body" style="margin-top:12px;padding-top:4px">
+      <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="hardReload"><span style="width:24px;display:grid">↻</span><span class="title grow" style="text-align:left">최신 버전으로 새로고침 <span class="muted" style="font-size:12px">지금 v${esc(CFG.version)}</span></span></button>
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="installHelp"><span style="width:24px;display:grid">📲</span><span class="title grow" style="text-align:left">휴대폰 홈 화면에 앱으로 추가하기</span></button>
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px;color:var(--bad)" data-act="logout"><span style="width:24px;display:grid">${ic("out")}</span><span class="title grow" style="text-align:left">로그아웃</span></button>
     </div>
@@ -1967,6 +1969,8 @@ const A = {
   closeModal: () => closeModal(),
   modalBg: () => {}, // 바깥을 눌러도 닫히지 않아요 (닫기 버튼으로만)
   closeDialog: () => closeDialog(),
+  // 홈 화면 앱에는 새로고침 버튼이 없어서: 저장해 둔 파일을 비우고 다시 불러와요
+  hardReload: async () => { try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); const rs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : []; for (const r of rs) await r.update(); } catch (e) { /* 무시 */ } location.reload(); },
   installHelp: () => openModal(`<div class="modal-head"><h3>홈 화면에 추가하기</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body"><p><b>아이폰 (사파리)</b><br>아래 공유 버튼 <b>⬆︎</b> → <b>홈 화면에 추가</b></p><p><b>안드로이드 (크롬)</b><br>오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b></p><p class="muted">추가하면 카톡처럼 아이콘을 눌러 바로 열 수 있어요.</p></div><div class="modal-foot"><button class="btn primary" data-act="closeModal">확인</button></div>`),
 };
 
