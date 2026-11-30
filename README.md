@@ -42,9 +42,9 @@
 2. 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서 → **키 쌍 생성** → 그 키를 `config.js`의 `vapidKey`에 넣기
 3. Google Cloud Shell(https://console.cloud.google.com/?cloudshell=true&project=flowerrice)에서:
    ```
-   git clone https://github.com/goodbabstory/goodbab-work && cd goodbab-work/functions && npm install && cd .. && npx -y firebase-tools@13 deploy --only functions,firestore:rules --project flowerrice
+   git clone https://github.com/goodbabstory/goodbab-work && cd goodbab-work/functions && npm install && cd .. && npx -y firebase-tools@latest deploy --only functions,firestore:rules --project flowerrice
    ```
-   (로그인하라고 나오면 `npx -y firebase-tools@13 login --no-localhost` 후 다시)
+   (로그인하라고 나오면 `npx -y firebase-tools@latest login --no-localhost` 후 다시)
    이 명령은 `firestore.rules`도 함께 게시해요. 규칙을 콘솔에 따로 붙여 넣지 않아도 돼요.
 
 ## 사업장별 공유 (매출·사업장 일정·사업장 전체방)
