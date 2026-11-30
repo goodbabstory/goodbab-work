@@ -434,3 +434,14 @@ a.list-item:hover .title { color: var(--accent); }
   .pcard .pname { font-size: 14px; margin-top: 10px; }
   .frow { padding: 12px 14px; }
 }
+
+/* ── 첨부파일 ── */
+.att-btn { display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font-size: 13.5px; font-weight: 600; cursor: pointer; margin-right: 10px; }
+.att-btn:hover { border-color: #d7ccc4; }
+.att-pick { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
+.att-pick .chip { max-width: 100%; }
+.att-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
+.att-imgs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.att { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fcfbfa; font-size: 14px; font-weight: 600; }
+.att:hover { border-color: var(--accent); }
+.att .ai { font-size: 18px; }

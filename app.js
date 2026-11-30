@@ -498,6 +498,35 @@ async function disablePush() { // 로그아웃하면 이 기기로는 더 이상
   try { await FB.fs.doc("work_tokens/" + ME.uid).update({ list: firebase.firestore.FieldValue.arrayRemove(PUSH.token) }); } catch (e) { /* 무시 */ }
   Object.assign(PUSH, { on: false, token: null });
 }
+// ── 파일 첨부 (Firebase Storage: work_files/{프로젝트}/{글}/{파일}) ──
+const MAX_FILE = 50 * 1024 * 1024; // 파일 하나 50MB까지
+const fsize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB");
+const isImg = (f) => /^image\//.test(f.type || "") || /\.(png|jpe?g|gif|webp|heic)$/i.test(f.name || "");
+const fileIc = (f) => (isImg(f) ? "🖼️" : /pdf/i.test(f.type || f.name) ? "📕" : /sheet|excel|xlsx?$|csv$/i.test(f.type + f.name) ? "📗" : /word|docx?$|hwp/i.test(f.type + f.name) ? "📘" : /zip|rar|7z/i.test(f.type + f.name) ? "🗜️" : "📄");
+async function storageApi() {
+  if (!firebase.storage) await FB.loadScript("https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js");
+  return firebase.storage();
+}
+async function uploadFiles(pid, postId, files, onProgress) {
+  const out = []; let done = 0; const total = files.reduce((a, f) => a + f.size, 0) || 1;
+  for (const f of files) {
+    if (MODE !== "fb") { out.push({ name: f.name, size: f.size, type: f.type, url: URL.createObjectURL(f), path: "" }); continue; } // 체험판: 이 화면에서만
+    const st = await storageApi();
+    const safe = f.name.replace(/[\\/#?[\]*]/g, "_").slice(-120);
+    const path = `work_files/${pid}/${postId}/${Date.now().toString(36)}_${safe}`;
+    const task = st.ref(path).put(f, { contentType: f.type || "application/octet-stream", customMetadata: { name: f.name, by: ME.uid } });
+    await new Promise((res, rej) => task.on("state_changed", (snap) => onProgress && onProgress(Math.round(((done + snap.bytesTransferred) / total) * 100)), rej, res));
+    done += f.size;
+    out.push({ name: f.name, size: f.size, type: f.type || "", path, url: await task.snapshot.ref.getDownloadURL() });
+  }
+  return out;
+}
+function filesView(files) {
+  if (!files || !files.length) return "";
+  const imgs = files.filter(isImg), docs = files.filter((f) => !isImg(f));
+  return `${imgs.length ? `<div class="att-imgs">${imgs.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="${esc(f.name)}" loading="lazy"></a>`).join("")}</div>` : ""}
+    ${docs.map((f) => `<a class="att" href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}"><span class="ai">${fileIc(f)}</span><span class="grow ellipsis">${esc(f.name)}</span><span class="muted" style="font-size:12px">${fsize(f.size || 0)}</span><span class="muted" style="font-size:12px">받기</span></a>`).join("")}`;
+}
 function osNotify(it) {
   if (PUSH.on) return; // 푸시가 켜져 있으면 서버가 보내는 알림으로 충분해요
   try {
@@ -798,8 +827,12 @@ function projectView(pid) {
     const evs = posts.filter((x) => x.kind === "event").sort((a, b) => (a.date || "").localeCompare(b.date || ""));
     body = `<div class="card card-body" style="padding-top:12px">${evs.map((x) => `<div class="list-item" data-act="openPost" data-id="${x.id}" style="cursor:pointer"><div style="min-width:90px"><b>${x.date ? fmtDate(x.date) : "-"}</b><div class="sub">${esc(x.time || "")}</div></div><div class="grow"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.body || "")}</div></div>${x.date && x.date < TODAY() ? '<span class="chip gray">지남</span>' : ""}</div>`).join("") || '<div class="empty">등록된 일정이 없어요. 피드에서 "일정"으로 글을 쓰면 여기와 캘린더에 함께 보여요.</div>'}</div>`;
   } else if (ui.projTab === "files") {
+    const files = []; posts.forEach((x) => (x.files || []).forEach((f) => files.push({ f, x })));
     const links = []; posts.forEach((x) => [x.body, ...(x.comments || []).map((c) => c.text)].forEach((t) => (String(t || "").match(/https?:\/\/[^\s<]+/g) || []).forEach((u) => links.push({ u, x }))));
-    body = `<div class="card card-body" style="padding-top:12px"><p class="muted" style="font-size:13px">파일 올리기는 준비 중이에요. 지금은 글과 댓글에 붙인 링크(구글 드라이브 등)를 모아 보여줘요.</p>${links.map(({ u, x }) => `<div class="list-item"><span style="display:grid;width:20px;color:var(--muted)">${ic("file")}</span><div class="grow"><a href="${esc(u)}" target="_blank" rel="noopener" class="title ellipsis" style="display:block;color:var(--accent)">${esc(u)}</a><div class="sub">${esc(uName(x.author))} · ${fmtTime(x.at)}</div></div></div>`).join("") || '<div class="empty">아직 모인 링크가 없어요</div>'}</div>`;
+    body = `<div class="card card-body" style="padding-top:12px">
+      ${files.map(({ f, x }) => `<div class="list-item"><span style="width:24px;text-align:center">${fileIc(f)}</span><div class="grow" style="min-width:0"><a href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}" class="title ellipsis" style="display:block">${esc(f.name)}</a><div class="sub ellipsis">${fsize(f.size || 0)} · ${esc(uName(x.author))} · ${fmtTime(x.at)} · <a class="link" data-act="openPost" data-id="${x.id}" style="cursor:pointer">글 보기</a></div></div></div>`).join("")}
+      ${links.length ? `<div class="mgrp" style="margin-top:14px">링크</div>${links.map(({ u, x }) => `<div class="list-item"><span style="display:grid;width:20px;color:var(--muted)">${ic("file")}</span><div class="grow"><a href="${esc(u)}" target="_blank" rel="noopener" class="title ellipsis" style="display:block;color:var(--accent)">${esc(u)}</a><div class="sub">${esc(uName(x.author))} · ${fmtTime(x.at)}</div></div></div>`).join("")}` : ""}
+      ${files.length || links.length ? "" : '<div class="empty">아직 올린 파일이 없어요. 글쓰기 창의 📎 파일로 올려 보세요.</div>'}</div>`;
   } else if (ui.projTab === "noti") {
     body = `<div class="card card-body" style="padding-top:8px">${pn.map((it) => `<a class="noti-it ${isRead(it) ? "" : "unread"}" data-act="openPost" data-id="${it.postId}">${avatar(it.uid)}<div class="grow"><div class="s">${esc(uName(it.uid))}님의 ${it.what} 등록</div><div class="x">${esc(String(it.text).slice(0, 90))}</div></div><span class="muted" style="font-size:11.5px">${ago(it.at)}</span></a>`).join("") || '<div class="empty">이 프로젝트의 알림이 없어요</div>'}</div>`;
   } else {
@@ -821,7 +854,7 @@ function projectView(pid) {
 function feedRow(x) {
   const un = NOTI.reads && !isRead({ key: "p_" + x.id, at: x.at }) && x.author !== ME.uid;
   return `<div class="frow ${un ? "unread" : ""}" data-act="openPost" data-id="${x.id}"><span class="fic">${ic(x.kind === "task" ? "task" : x.kind === "event" ? "cal" : "text")}</span>
-    <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>` : ""}</div>
+    <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.files || []).length ? ` <span class="muted" style="font-weight:400" title="첨부 ${x.files.length}개">📎${x.files.length}</span>` : ""}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>` : ""}</div>
     <div class="fs">${esc(uName(x.author))} ${fmtTime(x.at)}</div></div></div>`;
 }
 function postModal(x) {
@@ -849,7 +882,8 @@ function composerView(p) {
       ${t === "task" ? `<div class="composer-extra"><select class="input" id="d-assignee" data-bind="assignee" name="assignee"><option value="">담당자 선택</option>${memberOpts}</select><label class="row muted" style="font-size:13px">마감일 <input class="input" type="date" id="d-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label></div>` : ""}
       ${t === "event" ? `<div class="composer-extra"><input class="input" type="date" id="d-date" data-bind="date" name="date" value="${esc(dr.date || TODAY())}" required><input class="input" type="time" id="d-time" data-bind="time" name="time" value="${esc(dr.time || "")}"></div>` : ""}
     </div>
-    <div class="composer-foot"><label class="row muted" style="font-size:13px;margin-right:auto"><input type="checkbox" name="pinned"> 상단고정</label><button class="btn primary" type="submit">올리기</button></div>
+    ${(ui.attach || []).length ? `<div class="att-pick">${ui.attach.map((f, i) => `<span class="chip">${fileIc(f)} ${esc(f.name)} <span class="muted">${fsize(f.size)}</span><button type="button" class="link" style="color:var(--muted)" data-act="unattach" data-v="${i}">✕</button></span>`).join("")}</div>` : ""}
+    <div class="composer-foot"><label class="att-btn" title="파일·사진 첨부 (하나에 50MB까지)">📎 파일<input type="file" multiple data-act-change="pickFiles" hidden></label><label class="row muted" style="font-size:13px;margin-right:auto"><input type="checkbox" name="pinned"> 상단고정</label><button class="btn primary" type="submit" id="postBtn">올리기</button></div>
   </form>`;
 }
 function postView(x) {
@@ -865,7 +899,7 @@ function postView(x) {
   }
   return `<article class="card post" id="post-${x.id}">
     <div class="post-top">${avatar(x.author)}<div class="grow"><div class="who">${esc(uName(x.author))}</div><div class="when">${fmtTime(x.at)}</div></div>${x.pinned ? `<span class="chip warn">📌 고정</span>` : ""}${kindChip(x)}</div>
-    ${x.title ? `<h3>${esc(x.title)}</h3>` : ""}${x.body ? `<div class="body">${linkify(esc(x.body))}</div>` : ""}${meta}
+    ${x.title ? `<h3>${esc(x.title)}</h3>` : ""}${x.body ? `<div class="body">${linkify(esc(x.body))}</div>` : ""}${filesView(x.files)}${meta}
     <div class="post-actions"><button data-act="toggleComments" data-id="${x.id}">💬 댓글 ${cs.length}</button><button data-act="pinPost" data-id="${x.id}">${x.pinned ? "고정 해제" : "📌 상단고정"}</button>${canEdit ? `<button data-act="delPost" data-id="${x.id}" style="margin-left:auto">삭제</button>` : ""}</div>
     ${`<div class="comments" ${open ? "" : "hidden"}>${cs.map((c) => `<div class="comment">${avatar(c.uid, "sm")}<div class="grow"><b>${esc(uName(c.uid))}</b><span>${linkify(esc(c.text))}</span><div class="muted" style="font-size:11.5px">${fmtTime(c.at)}</div></div>${c.uid === ME.uid ? `<button class="link" style="color:var(--muted);font-weight:400" data-act="delComment" data-id="${x.id}" data-cid="${c.id}">삭제</button>` : ""}</div>`).join("")}
       <form class="comment-form" data-form="comment" data-id="${x.id}"><input id="cm-${x.id}" name="text" placeholder="댓글을 입력하세요" autocomplete="off"><button class="btn sm">등록</button></form></div>`}
@@ -1337,7 +1371,17 @@ const A = {
   taskFilter: (el) => { ui.taskFilter = el.dataset.v; schedule(); },
   myTaskOnly: (el) => { ui.myTaskOnly = el.dataset.v === "1"; schedule(); },
   pinPost: (el) => { const x = D.posts[el.dataset.id]; Store.patch("posts", x.id, { pinned: !x.pinned }); },
-  delPost: (el) => { if (confirm("글을 삭제할까요?")) Store.del("posts", el.dataset.id); },
+  delPost: (el) => {
+    if (!confirm("글을 삭제할까요?")) return; const x = D.posts[el.dataset.id];
+    if (x && MODE === "fb") (x.files || []).forEach((f) => { if (f.path) storageApi().then((st) => st.ref(f.path).delete()).catch(() => {}); }); // 첨부파일도 함께 정리
+    Store.del("posts", el.dataset.id);
+  },
+  pickFiles: (el) => {
+    const fs = [...el.files]; el.value = ""; const big = fs.filter((f) => f.size > MAX_FILE);
+    if (big.length) toast(`${big.map((f) => f.name).join(", ")}: 50MB가 넘어서 뺐어요`);
+    ui.attach = [...(ui.attach || []), ...fs.filter((f) => f.size <= MAX_FILE)].slice(0, 20); schedule();
+  },
+  unattach: (el) => { ui.attach.splice(Number(el.dataset.v), 1); schedule(); },
   toggleComments: (el) => { const c = $(`#post-${el.dataset.id} .comments`); if (!c) return; c.hidden = !c.hidden; ui.openComments[el.dataset.id] = !c.hidden; const i = $("input", c); if (!c.hidden && i) i.focus(); },
   delComment: (el) => { const x = D.posts[el.dataset.id]; Store.patch("posts", x.id, { comments: (x.comments || []).filter((c) => c.id !== el.dataset.cid) }); },
   scrollTo: (el, ev) => { ev.preventDefault(); const t = document.getElementById(el.dataset.id); if (t) t.scrollIntoView({ behavior: "smooth", block: "center" }); },
@@ -1405,15 +1449,24 @@ const F = {
     const patch = { members }; if (isManager(p)) patch.managers = (p.managers || []).filter((u) => members.includes(u));
     Store.patch("projects", p.id, patch); closeModal(); toast("구성원을 저장했어요");
   },
-  post: (f) => {
+  post: async (f) => {
+    if (ui.posting) return;
     const fd = new FormData(f); const k = ui.compose; const title = (fd.get("title") || "").trim(); const body = (fd.get("body") || "").trim();
-    if (k === "post" && !title && !body) return toast("내용을 적어 주세요");
+    const att = ui.attach || [];
+    if (k === "post" && !title && !body && !att.length) return toast("내용을 적어 주세요");
     if (k !== "post" && !title) return toast("제목을 적어 주세요");
     const x = { projectId: f.dataset.id, kind: k, title, body, author: ME.uid, at: Date.now(), pinned: !!fd.get("pinned"), comments: [] };
     if (k === "task") Object.assign(x, { status: "요청", assignee: fd.get("assignee") || "", due: fd.get("due") || "" });
     if (k === "event") Object.assign(x, { date: fd.get("date") || TODAY(), time: fd.get("time") || "" });
-    Store.put("posts", rid(), x); Store.patch("projects", f.dataset.id, { lastAt: Date.now() });
-    ui.draft = {}; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = ""; }); toast("올렸어요");
+    const postId = rid();
+    if (att.length) {
+      ui.posting = true; const btn = $("#postBtn");
+      try { x.files = await uploadFiles(f.dataset.id, postId, att, (pct) => { const b = $("#postBtn"); if (b) b.textContent = `올리는 중 ${pct}%`; }); }
+      catch (e) { console.error(e); ui.posting = false; const b = $("#postBtn"); if (b) b.textContent = "올리기"; return toast(e && e.code === "storage/unauthorized" ? "파일을 올릴 권한이 없어요. 관리자에게 파일 기능 설정을 확인해 달라고 해 주세요." : "파일을 올리지 못했어요. 다시 해 주세요."); }
+      ui.posting = false;
+    }
+    Store.put("posts", postId, x); Store.patch("projects", f.dataset.id, { lastAt: Date.now() });
+    ui.draft = {}; ui.attach = []; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = ""; }); toast("올렸어요"); schedule();
   },
   comment: (f) => {
     const text = f.text.value.trim(); if (!text) return; const x = D.posts[f.dataset.id];

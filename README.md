@@ -30,6 +30,12 @@
 - **외부 계정**은 초대받은 프로젝트와 그 채팅만 볼 수 있어요. (매출·캘린더·전자결재·업무일지·다른 프로젝트 X, 업무일지 로그인도 막혀 있어요)
 - 전자결재는 기안자와 결재선에 있는 사람만 봐요. (관리자·임원은 전체)
 
+## 파일 첨부
+- 글쓰기 창의 **📎 파일**로 사진·엑셀·PDF 등을 올려요. (파일 하나 50MB까지, 한 번에 20개)
+- 사진은 글에 미리보기로, 문서는 받기 버튼으로 보여요. 프로젝트의 **파일** 탭에 모두 모여요.
+- 그 프로젝트의 **구성원만** 올리고 받을 수 있어요. (`storage.rules`)
+- 글을 지우면 첨부파일도 함께 지워져요.
+
 ## 알림
 - 내가 구성원인 프로젝트에 다른 사람이 **글·업무·일정·댓글**을 올리면 오른쪽 위 🔔 와 프로젝트 메뉴에 숫자가 떠요.
 - 알림 창: **미확인 / 전체**, **나를 언급**(@이름), **내 게시물**(내 글에 달린 댓글), **모두읽음**
@@ -42,10 +48,11 @@
 2. 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서 → **키 쌍 생성** → 그 키를 `config.js`의 `vapidKey`에 넣기
 3. Google Cloud Shell(https://console.cloud.google.com/?cloudshell=true&project=flowerrice)에서:
    ```
-   git clone https://github.com/goodbabstory/goodbab-work && cd goodbab-work/functions && npm install && cd .. && npx -y firebase-tools@latest deploy --only functions,firestore:rules --project flowerrice
+   git clone https://github.com/goodbabstory/goodbab-work && cd goodbab-work/functions && npm install && cd .. && npx -y firebase-tools@latest deploy --only functions,firestore:rules,storage --project flowerrice
    ```
    (로그인하라고 나오면 `npx -y firebase-tools@latest login --no-localhost` 후 다시)
-   이 명령은 `firestore.rules`도 함께 게시해요. 규칙을 콘솔에 따로 붙여 넣지 않아도 돼요.
+   이 명령은 `firestore.rules`(데이터 규칙)와 `storage.rules`(파일 규칙)도 함께 게시해요. 규칙을 콘솔에 따로 붙여 넣지 않아도 돼요.
+   (파일 기능은 Firebase 콘솔 → Storage → **시작하기**를 한 번 눌러 저장소가 만들어져 있어야 해요)
 
 ## 사업장별 공유 (매출·사업장 일정·사업장 전체방)
 - 매출, 사업장 단체 일정, 사업장 전체방은 **사업장 단위**로 나뉘어요. (꽃밥에피다 / 보자기꽃밥 / 꽃밥마켓 / 본사 / 전 사업장 공통)

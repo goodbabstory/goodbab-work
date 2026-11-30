@@ -1,0 +1,22 @@
+rules_version = '2';
+// 꽃밥워크 첨부파일: 그 프로젝트의 구성원만 올리고 볼 수 있어요. (파일 하나 50MB까지)
+service firebase.storage {
+  match /b/{bucket}/o {
+    function me() { return request.auth.uid; }
+    function active() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(me()))
+        && firestore.get(/databases/(default)/documents/users/$(me())).data.active == true;
+    }
+    function memberOf(pid) {
+      return active() && firestore.exists(/databases/(default)/documents/work_projects/$(pid))
+        && me() in firestore.get(/databases/(default)/documents/work_projects/$(pid)).data.members;
+    }
+    match /work_files/{pid}/{post}/{name} {
+      allow read: if memberOf(pid);
+      allow create: if memberOf(pid) && request.resource.size < 50 * 1024 * 1024;
+      allow delete: if memberOf(pid);
+      allow update: if false;
+    }
+  }
+}
