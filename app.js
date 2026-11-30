@@ -97,7 +97,7 @@ function salesOf(sid, d) {
 }
 
 const Demo = {
-  key: "goodbab-work-demo-v3",
+  key: "goodbab-work-demo-v4",
   start() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(this.key) || "null"); } catch (e) { /* 무시 */ }
@@ -365,7 +365,7 @@ function seed() {
     });
   }
   Object.values(approvals).forEach((a) => { a.approvers = a.line.map((l) => l.uid); });
-  const forms = { _line: { id: "_line", line: [{ uid: "u5", kind: "approve" }], handlers: ["u2"], refs: [], lock: true } };
+  const forms = { _line: { id: "_line", line: [{ uid: "u5", kind: "approve" }], handlers: ["u2"], refs: [], overseers: ["u1"], lock: true } };
   return { users, projects, posts, events, approvals, msgs, sales, rooms, forms };
 }
 
@@ -1058,7 +1058,7 @@ const lineKind = (s) => (s.kind === "agree" ? "합의" : "결재");
 function apprState(a) {
   if (a.status === "pending") return apprDone(a) ? ["결재 진행중", "accent"] : ["상대승인대기중", "gray"];
   if (a.status === "approved") return (a.handlers || []).length && !a.handledAt ? ["결재 확인 대기", "warn"] : ["완료", "good"];
-  if (a.status === "rejected") return ["반려", "bad"];
+  if (a.status === "rejected") return [a.rejectedBy ? `반려 (${uName(a.rejectedBy)})` : "반려", "bad"];
   return ["회수", "gray"];
 }
 const myHandle = (a) => a.status === "approved" && (a.handlers || []).includes(ME.uid) && !a.handledAt;
@@ -1116,6 +1116,7 @@ function approvalView() {
     ["going", "진행중인 문서", all.filter((a) => a.status === "pending" && involved(a))],
     ["handle", "확인할 문서 (담당)", all.filter(myHandle)],
     ["done", "완료된 문서", all.filter((a) => a.status !== "pending" && involved(a))],
+    ["watch", "열람 문서 (의견·반려)", all.filter((a) => (a.overseers || []).includes(ME.uid))],
     ["ref", "참조 문서", all.filter((a) => (a.refs || []).includes(ME.uid))],
   ];
   const admin = isAdmin() ? [["admin", "결재 문서 조회", all]] : [];
@@ -1151,6 +1152,7 @@ function apprModal(a) {
   const data = a.data || { title: a.title, body: a.body, reason: a.body };
   const rows = a.rows || [];
   const turn = myTurn(a); const handle = myHandle(a);
+  const watch = (a.overseers || []).includes(ME.uid) && (a.status === "pending" || a.status === "approved");
   const canWithdraw = a.author === ME.uid && a.status === "pending" && apprDone(a) === 0;
   return `<div class="wiz">
     <div class="wiz-top"><button class="wiz-back" data-act="closeModal">← 나가기</button><b class="grow ellipsis" style="text-align:center">${esc(a.title)}</b><span style="width:90px"></span></div>
@@ -1160,6 +1162,8 @@ function apprModal(a) {
         <div class="mgrp">등록된 첨부 파일</div>${(a.files || []).length ? filesView(a.files) : '<p class="muted" style="font-size:13px">첨부 파일이 없어요</p>'}
         <div class="mgrp">결재선</div>${lineChips(a)}
         ${(a.handlers || []).length ? `<div class="mgrp">담당</div>${a.handlers.map((u) => `<div class="lc ${a.handledAt ? "ok" : ""}"><span class="lk">${a.handledAt ? "✓" : "⏳"} 담당</span><b>${esc(uName(u))}</b><span class="muted">${a.handledAt ? fmtTime(a.handledAt).replace(/^\d{4}-/, "") : ""}</span></div>`).join("")}` : ""}
+        ${(a.overseers || []).length ? `<div class="mgrp">열람·반려</div>${a.overseers.map((u) => `<div class="lc ${a.rejectedBy === u ? "no" : ""}"><span class="lk">${a.rejectedBy === u ? "✕ 반려" : "👁 열람"}</span><b>${esc(uName(u))}</b></div>`).join("")}` : ""}
+        ${(a.opinions || []).length ? `<div class="mgrp">의견</div>${a.opinions.map((o) => `<div class="comment">${avatar(o.uid, "sm")}<div class="grow"><b>${esc(uName(o.uid))}</b> <span class="muted" style="font-size:11.5px">${fmtTime(o.at)}</span><div style="white-space:pre-wrap">${fmtText(o.text)}</div></div></div>`).join("")}` : ""}
         ${(a.refs || []).length ? `<div class="mgrp">참조</div><div class="muted" style="font-size:13.5px">${a.refs.map(uName).map(esc).join(", ")}</div>` : ""}
         ${a.memo ? `<div class="mgrp">기안 의견</div><div style="font-size:13.5px;white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:8px">${esc(a.memo)}</div>` : ""}
         ${a.expiresAt && a.status === "pending" ? `<p class="muted" style="font-size:12px;margin-top:12px">승인 만료: ${fmtDate(ymd(new Date(a.expiresAt)))}</p>` : ""}
@@ -1167,7 +1171,7 @@ function apprModal(a) {
       <div class="wiz-doc">${apprPaper(kind, data, rows, false, { author: a.author, formName: a.type || f.name, at: a.at })}</div>
     </div>
     <div class="wiz-bar">${canWithdraw ? `<button class="btn" data-act="withdrawAppr" data-id="${a.id}">회수</button>` : ""}<span class="grow"></span>
-      ${turn ? `<input id="apprComment" class="input" placeholder="결재 의견 (선택)" style="max-width:320px"><button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
+      ${watch && !turn ? `<input id="apprComment" class="input" placeholder="의견을 적어 주세요" style="max-width:360px"><button class="btn" data-act="addOpinion" data-id="${a.id}">의견 남기기</button><button class="btn danger" data-act="overReject" data-id="${a.id}">반려</button>` : turn ? `<input id="apprComment" class="input" placeholder="결재 의견 (선택)" style="max-width:320px"><button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
   </div>`;
 }
 
@@ -1175,12 +1179,12 @@ function apprModal(a) {
 const AW_STEPS = ["양식 선택", "결재라인 지정", "편집", "기타정보"];
 function awNew() {
   const boss = peopleFor("every").filter((u) => u.uid !== ME.uid && (u.role === "admin" || u.role === "exec"));
-  ui.aw = { step: 0, formId: null, line: [], refs: [], handlers: [], data: {}, rows: [], files: [], memo: "", expire: 14, tab: (((NOTI.reads || {}).favForms || []).length ? "fav" : "inner"), cat: "", q: "" };
+  ui.aw = { step: 0, formId: null, line: [], refs: [], handlers: [], overseers: [], data: {}, rows: [], files: [], memo: "", expire: 14, tab: (((NOTI.reads || {}).favForms || []).length ? "fav" : "inner"), cat: "", q: "" };
   ui.aw.defaultLine = boss.slice(0, 1).map((u) => ({ uid: u.uid, kind: "approve" }));
   const b = baseLine();
   if (b) {
     const alive = (u) => D.users[u] && u !== ME.uid; // 퇴사자와 나 자신은 빼요
-    Object.assign(ui.aw, { line: b.line.filter((x) => alive(x.uid)).map((x) => ({ ...x })), refs: (b.refs || []).filter(alive), handlers: (b.handlers || []).filter((u) => D.users[u]), locked: !!b.lock && !isRealAdmin(), fromBase: true });
+    Object.assign(ui.aw, { line: b.line.filter((x) => alive(x.uid)).map((x) => ({ ...x })), refs: (b.refs || []).filter(alive), handlers: (b.handlers || []).filter((u) => D.users[u]), overseers: (b.overseers || []).filter(alive), locked: !!b.lock && !isRealAdmin(), fromBase: true });
     if (!ui.aw.line.length) ui.aw.locked = false; // 결재자가 기안자 본인뿐이면 직접 고르게
   }
 }
@@ -1214,7 +1218,7 @@ function awView() {
     const ro = (title, list, label) => `<div class="wiz-sec"><h3>${title}</h3>${list.map((u, i) => `<div class="lrow"><span class="ln">${i + 1}</span><b class="grow">${esc(uName(typeof u === "string" ? u : u.uid))}</b><span class="muted">${label(u)}</span></div>`).join("") || '<p class="muted" style="font-size:13px">없음</p>'}</div>`;
     body = `<div class="wiz-pane"><div class="card" style="padding:16px 20px"><div class="muted" style="font-size:13px">결재문서 발송정보</div><b style="font-size:16px">${esc(f.name)}</b>
       <p style="margin:10px 0 0;font-size:14px">🔒 <b>회사 기본 결재선</b>으로 정해져 있어요. 바꾸려면 관리자에게 말씀해 주세요.</p></div>
-      ${ro("결재선", aw.line, (x) => (x.kind === "agree" ? "합의자" : "결재자"))}${ro("담당자 (최종 승인 뒤 결재 확인)", aw.handlers, () => "담당자")}${ro("참조인", aw.refs, () => "참조인")}
+      ${ro("결재선", aw.line, (x) => (x.kind === "agree" ? "합의자" : "결재자"))}${ro("열람·반려 (승인 없이 의견·반려만)", aw.overseers, () => "열람·반려")}${ro("담당자 (최종 승인 뒤 결재 확인)", aw.handlers, () => "담당자")}${ro("참조인", aw.refs, () => "참조인")}
       <p class="muted" style="font-size:13px;margin-top:12px">관리자·임원은 결재선에 없어도 '결재 문서 조회'에서 언제든 모든 문서를 볼 수 있어요.</p></div>`;
   } else if (aw.step === 1) {
     const sec = (title, key, list) => `<div class="wiz-sec"><h3>${title}</h3>${list.map((u, i) => `<div class="lrow"><span class="ln">${i + 1}</span><b class="grow">${esc(uName(u))}</b><span class="muted hide-m">${esc(apprDept(u))}</span><button class="icon-btn" data-act="awDel" data-k="${key}" data-v="${i}">✕</button></div>`).join("") || '<p class="muted" style="font-size:13px">없음</p>'}
@@ -1225,6 +1229,7 @@ function awView() {
       ${aw.fromBase ? '<p class="muted" style="font-size:13px;margin:12px 0 0">회사 기본 결재선이 들어가 있어요. 이 문서만 바꿀 수 있어요.</p>' : ""}<div class="wiz-sec"><div class="row"><h3 class="grow">결재선 설정하기</h3><button class="btn sm" data-act="awMyLine">내결재선</button><button class="btn sm" data-act="awSaveLine">이 결재선 저장</button><button class="btn sm" data-act="awResetLine">초기화</button></div>
       ${aw.line.map((s, i) => `<div class="lrow"><span class="ln">${i + 1}</span><select class="input grow" data-act-change="awLine" data-i="${i}" data-k="uid">${popt(s.uid)}</select><select class="input" style="width:auto" data-act-change="awLine" data-i="${i}" data-k="kind"><option value="approve" ${s.kind !== "agree" ? "selected" : ""}>결재자</option><option value="agree" ${s.kind === "agree" ? "selected" : ""}>합의자</option></select><button class="icon-btn" data-act="awMove" data-v="${i}" data-d="-1" ${i ? "" : "disabled"}>↑</button><button class="icon-btn" data-act="awMove" data-v="${i}" data-d="1" ${i < aw.line.length - 1 ? "" : "disabled"}>↓</button><button class="icon-btn" data-act="awDel" data-k="line" data-v="${i}">✕</button></div>`).join("")}
       <button class="dash-add" data-act="awAddLine">＋ 결재선 추가하기</button></div>
+      ${sec("열람·반려자 설정하기 <span class='muted' style='font-weight:400;font-size:13px'>(승인 없이 언제든 의견·반려만 · 예: 대표님)</span>", "overseers", aw.overseers)}
       <div class="grid2" style="gap:16px">${sec("참조인 설정하기", "refs", aw.refs)}${sec("담당자 설정하기", "handlers", aw.handlers)}</div></div>`;
   } else if (aw.step === 2) {
     body = `<div class="wiz-body edit"><aside class="wiz-info card"><h3>전자결재 기안</h3>
@@ -1241,7 +1246,7 @@ function awView() {
       <div class="field"><label>승인 만료 기간</label><div class="seg">${[7, 14, 30].map((d) => `<button class="${aw.expire === d ? "on" : ""}" data-act="awExpire" data-v="${d}">${d}일</button>`).join("")}</div></div></div>
       <div class="wiz-sec"><h3>남길말 설정</h3><div class="field"><label>전자결재 기안 의견 (최대 500자)</label><textarea class="input" maxlength="500" data-aw="memo" rows="3" placeholder="남길말을 입력해 주세요">${esc(aw.memo || "")}</textarea></div></div>
       <div class="wiz-sec"><h3>결재 대상 확인</h3>${who(aw.line, (s) => (s.kind === "agree" ? "합의자" : "결재자"))}
-        <h3 style="margin-top:14px">담당자 확인</h3>${who(aw.handlers, () => "담당자")}<h3 style="margin-top:14px">참조인 확인</h3>${who(aw.refs, () => "참조인")}</div></div>`;
+        <h3 style="margin-top:14px">열람·반려 확인</h3>${who(aw.overseers, () => "열람·반려")}<h3 style="margin-top:14px">담당자 확인</h3>${who(aw.handlers, () => "담당자")}<h3 style="margin-top:14px">참조인 확인</h3>${who(aw.refs, () => "참조인")}</div></div>`;
   }
   return `<div class="wiz"><div class="wiz-top"><button class="wiz-back" data-act="awExit">← 나가기</button>${steps}<span style="width:90px" class="hide-m"></span></div>
     ${aw.step === 2 ? body : `<div class="wiz-scroll">${body}</div>`}
@@ -1276,7 +1281,7 @@ async function awSubmit() {
   const rows = aw.rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null)).map((r) => (aw.kind === "expenseManual" ? r : { ...r, amount: n0(r.qty) * n0(r.price) }));
   const amount = ["expense", "expenseManual", "purchase"].includes(aw.kind) ? apprSum(aw.kind, rows) : 0;
   const doc = { formId: aw.formId, kind: aw.kind, type: f.name, title: aw.data.title.trim(), data: { ...aw.data, ...(aw.kind === "leave" ? { days: leaveDays(aw.data) } : {}) }, rows, amount,
-    line, refs: aw.refs, handlers: aw.handlers, approvers: [...new Set([...line.map((s) => s.uid), ...aw.refs, ...aw.handlers])],
+    line, refs: aw.refs, handlers: aw.handlers, overseers: aw.overseers, opinions: [], approvers: [...new Set([...line.map((s) => s.uid), ...aw.refs, ...aw.handlers, ...aw.overseers])],
     memo: aw.memo || "", expiresAt: Date.now() + aw.expire * 864e5, author: ME.uid, at: Date.now(), status: "pending", files: [], from: aw.data.from || "", to: aw.data.to || "" };
   await Store.put("approvals", id, doc);
   if (aw.files.length) {
@@ -1307,6 +1312,7 @@ function lineAdminView() {
     <div class="mgrp">결재선 (순서대로)</div>
     ${b.line.map((x, i) => `<div class="lrow"><span class="ln">${i + 1}</span><select class="input grow" data-act-change="leLine" data-i="${i}" data-k="uid">${popt(x.uid)}</select><select class="input" style="width:auto" data-act-change="leLine" data-i="${i}" data-k="kind"><option value="approve" ${x.kind !== "agree" ? "selected" : ""}>결재자</option><option value="agree" ${x.kind === "agree" ? "selected" : ""}>합의자</option></select><button type="button" class="icon-btn" data-act="leDel" data-k="line" data-v="${i}">✕</button></div>`).join("")}
     <button type="button" class="dash-add" data-act="leAddLine">＋ 결재자 추가</button>
+    <div class="mgrp">열람·반려 (승인 없이 언제든 의견·반려 · 예: 대표님)</div>${list("overseers", "열람·반려")}
     <div class="mgrp">담당자 (최종 승인 뒤 결재 확인)</div>${list("handlers", "담당자")}
     <div class="mgrp">참조인 (알림을 받고 '참조 문서'에 모여요 · 선택)</div>${list("refs", "참조인")}
     <label class="row" style="margin-top:16px;font-weight:700"><input type="checkbox" id="leLock" ${b.lock ? "checked" : ""}> 🔒 직원이 결재선을 바꿀 수 없게 고정 (관리자는 바꿀 수 있어요)</label>
@@ -1785,12 +1791,22 @@ const A = {
   forgotPw: () => toast("관리자에게 비밀번호 초기화를 요청해 주세요 (업무일지 관리자 화면)"),
   newAppr: () => { awNew(); openModal(awView(), "big"); },
   apprF: (el) => { ui.apprFilter[el.dataset.k] = el.value; schedule(); },
+  addOpinion: (el) => {
+    const a = D.approvals[el.dataset.id]; const text = (($("#apprComment") || {}).value || "").trim(); if (!text) return toast("의견을 적어 주세요");
+    const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; Store.patch("approvals", a.id, { opinions }); a.opinions = opinions;
+    openModal(apprModal(a), "big"); toast("의견을 남겼어요");
+  },
+  overReject: (el) => {
+    const a = D.approvals[el.dataset.id]; if (!confirm(a.status === "approved" ? "이미 승인된 문서예요. 반려할까요?" : "이 문서를 반려할까요?")) return;
+    const text = (($("#apprComment") || {}).value || "").trim(); const opinions = text ? [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }] : a.opinions || [];
+    Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions }); closeModal(); toast("반려했어요");
+  },
   handleAppr: (el) => { Store.patch("approvals", el.dataset.id, { handledAt: Date.now(), handledBy: ME.uid }); closeModal(); toast("결재 확인을 마쳤어요"); },
   formAdmin: () => openModal(formAdminView()),
   lineAdmin: () => {
     const b = baseLine();
-    if (b) ui.lineEdit = { line: (b.line || []).map((x) => ({ ...x })), handlers: [...(b.handlers || [])], refs: [...(b.refs || [])], lock: !!b.lock };
-    else { const ex = Object.values(D.users).find((u) => u.role === "exec" && /상무/.test(u.title || "")) || Object.values(D.users).find((u) => u.role === "exec"); ui.lineEdit = { line: ex ? [{ uid: ex.uid, kind: "approve" }] : [], handlers: [ME.uid], refs: [], lock: true }; }
+    if (b) ui.lineEdit = { line: (b.line || []).map((x) => ({ ...x })), handlers: [...(b.handlers || [])], refs: [...(b.refs || [])], overseers: [...(b.overseers || [])], lock: !!b.lock };
+    else { const ex = Object.values(D.users).find((u) => u.role === "exec" && /상무/.test(u.title || "")) || Object.values(D.users).find((u) => u.role === "exec"); const ceo = Object.values(D.users).find((u) => /대표/.test(u.title || "")); ui.lineEdit = { line: ex ? [{ uid: ex.uid, kind: "approve" }] : [], handlers: [ME.uid], refs: [], overseers: ceo ? [ceo.uid] : [], lock: true }; }
     openModal(lineAdminView());
   },
   leLine: (el) => { ui.lineEdit.line[Number(el.dataset.i)][el.dataset.k] = el.value; },
@@ -1800,7 +1816,7 @@ const A = {
   leSave: () => {
     const b = ui.lineEdit; b.lock = !!($("#leLock") || {}).checked; const line = b.line.filter((x) => x.uid);
     if (!line.length) return toast("결재자를 한 명 이상 정해 주세요");
-    Store.put("forms", "_line", { line, handlers: b.handlers, refs: b.refs, lock: b.lock, by: ME.uid, at: Date.now() }); closeModal(); toast("기본 결재선을 저장했어요");
+    Store.put("forms", "_line", { line, handlers: b.handlers, refs: b.refs, overseers: b.overseers || [], lock: b.lock, by: ME.uid, at: Date.now() }); closeModal(); toast("기본 결재선을 저장했어요");
   },
   leClear: () => { if (!confirm("기본 결재선을 없앨까요? 직원이 결재선을 직접 고르게 돼요.")) return; Store.put("forms", "_line", { line: [], handlers: [], refs: [], lock: false, by: ME.uid, at: Date.now() }); closeModal(); toast("기본 결재선을 없앴어요"); },
   formToggle: (el) => { const x = D.forms[el.dataset.id]; Store.patch("forms", x.id, { off: !x.off }); x.off = !x.off; openModal(formAdminView()); },

@@ -97,12 +97,16 @@ exports.pushApproval = onDocumentWritten("work_approvals/{id}", async (e) => {
   const cur = (d) => (d && d.status === "pending" ? ((d.line || []).find((s) => s.status === "wait") || {}).uid : null);
   const link = APP + "#/approval";
   const nowTurn = cur(a);
+  if (!b && (a.overseers || []).length) await send(a.overseers, { title: "전자결재 · 새 문서 (열람·반려)", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
+  if (b && (a.opinions || []).length > (b.opinions || []).length) { const o = a.opinions[a.opinions.length - 1]; await send([a.author, ...(a.line || []).map((x) => x.uid)].filter((u) => u !== o.uid), { title: `전자결재 의견 · ${await nameOf(o.uid)}`, body: `${cut(a.title, 40)}\n${cut(o.text, 80)}`, tag: "ao_" + e.params.id, link }); }
   if (!b && (a.refs || []).length) await send(a.refs, { title: "전자결재 · 참조 문서", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   if (b && b.status === "pending" && a.status === "approved" && (a.handlers || []).length) await send(a.handlers, { title: "전자결재 · 결재 확인할 문서", body: `${a.type} 최종 승인 · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   if (nowTurn && nowTurn !== cur(b)) {
     await send([nowTurn], { title: "전자결재 · 내 차례", body: `${await nameOf(a.author)}님의 ${a.type}\n${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   }
-  if (b && b.status === "pending" && (a.status === "approved" || a.status === "rejected")) {
+  if (b && b.status !== "rejected" && a.status === "rejected" && a.rejectedBy) {
+    await send([a.author, ...(a.handlers || [])].filter((u) => u !== a.rejectedBy), { title: "전자결재 반려", body: `${await nameOf(a.rejectedBy)}님이 반려 · ${a.type} · ${cut(a.title, 60)}`, tag: "a_" + e.params.id, link });
+  } else if (b && b.status === "pending" && (a.status === "approved" || a.status === "rejected")) {
     await send([a.author], { title: `전자결재 ${a.status === "approved" ? "승인" : "반려"}`, body: `${a.type} · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   }
 });
