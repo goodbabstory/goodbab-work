@@ -121,9 +121,10 @@ service cloud.firestore {
 
     // ══ 꽃밥워크 (goodbab-work) ══
     // 모든 글·프로젝트·일정·결재·채팅에는 사업장(sid)이 붙어 있어요.
-    // 관리자·임원은 모든 사업장, 직원은 자기 사업장 것만 읽고 쓸 수 있어요. ('hq' = 본사: 관리자·임원만)
-    function wsRead() { return isAdmin() || isExec() || isStaffOf(resource.data.sid); }
-    function wsWrite() { return isAdmin() || isExec() || isStaffOf(request.resource.data.sid); }
+    // 관리자·임원은 모든 사업장, 직원은 자기 사업장 것만 읽고 쓸 수 있어요.
+    // ('hq' = 본사: 관리자·임원만, 'every' = 전 사업장 공통: 모든 직원)
+    function wsRead() { return isAdmin() || isExec() || isStaffOf(resource.data.sid) || (active() && resource.data.sid == 'every'); }
+    function wsWrite() { return isAdmin() || isExec() || isStaffOf(request.resource.data.sid) || (active() && request.resource.data.sid == 'every'); }
 
     match /work_projects/{id}  { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
     match /work_posts/{id}     { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }

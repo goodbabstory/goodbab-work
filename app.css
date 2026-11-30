@@ -215,7 +215,7 @@ a.list-item:hover .title { color: var(--accent); }
 .task-table td { padding: 11px 10px; border-bottom: 1px solid #f4efeb; vertical-align: middle; }
 
 /* ── 매출 ── */
-.sales-layout { display: grid; grid-template-columns: 360px 1fr; gap: 18px; align-items: start; }
+.sales-layout { display: grid; grid-template-columns: 440px 1fr; gap: 18px; align-items: start; }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; color: var(--muted); font-size: 12.5px; font-weight: 700; padding: 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .table td { padding: 11px 8px; border-bottom: 1px solid #f4efeb; white-space: nowrap; }
@@ -364,3 +364,8 @@ a.list-item:hover .title { color: var(--accent); }
   .login-wrap { background: var(--panel); }
   .login { border: 0; box-shadow: none; }
 }
+.me-chip .ver, .ver { font-size: 11px; color: var(--muted); font-weight: 600; background: #f1ece8; border-radius: 999px; padding: 1px 7px; }
+.month-table td.num, .month-table th.num { text-align: right; }
+.month-table tr.sun td:first-child { color: var(--bad); }
+.month-table tr.sat td:first-child { color: #3a6fd9; }
+.month-table tr.sel td { background: var(--accent-soft); }
