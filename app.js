@@ -1154,24 +1154,24 @@ function approvalView() {
     const f = ui.apprFilter || (ui.apprFilter = { st: "", from: addDays(TODAY(), -30), to: TODAY(), q: "" });
     list = list.filter((a) => (!f.st || a.status === f.st) && (!f.from || ymd(new Date(a.at)) >= f.from) && (!f.to || ymd(new Date(a.at)) <= f.to) && (!f.q || `${a.title} ${a.type} ${uName(a.author)} ${apprDept(a.author)}`.includes(f.q)));
   }
-  const menu = (k, l, n) => `<button class="am ${tab[0] === k ? "on" : ""}" data-act="apprTab" data-v="${k}"><span class="grow">${l}</span>${n ? `<span class="${k === "todo" || k === "handle" ? "cnt-b" : "muted"}">${n}</span>` : ""}</button>`;
+  // 가로 탭: 자리를 적게 차지하고 바로 목록이 보여요
+  const tabBtn = (k, l, n) => `<button class="${tab[0] === k ? "on" : ""}" data-act="apprTab" data-v="${k}">${l}${n ? ` <span class="${k === "todo" || k === "handle" || k === "watch" ? "cnt-b" : "muted"}">${n}</span>` : ""}</button>`;
+  const shortL = { todo: "결재할 문서", going: "진행중", handle: "확인할 문서", done: "완료", watch: "열람·반려", ref: "참조" };
   const f = ui.apprFilter || {};
-  return `<div class="page appr-page">
-    <aside class="appr-side">
-      <button class="btn primary appr-start" data-act="newAppr">✎ 전자결재 시작하기</button>
-      <div class="am-sec">나의 결재문서</div>${boxes.map(([k, l, li]) => menu(k, l, li.length)).join("")}
-      ${isAdmin() ? `<div class="am-sec">관리자</div>${menu("admin", "결재 문서 조회", 0)}${isRealAdmin() ? `<button class="am" data-act="formAdmin"><span class="grow">전자결재 양식 등록</span></button><button class="am" data-act="lineAdmin"><span class="grow">기본 결재선 설정</span>${baseLine() ? '<span class="muted">🔒</span>' : ""}</button>` : ""}` : ""}
-    </aside>
-    <section class="appr-main">
-      <h1 class="hide-m" style="font-size:22px;font-weight:800;margin-bottom:14px">${tab[1]}</h1>
-      ${tab[0] === "admin" ? `<div class="card appr-filter"><select class="input" data-act-change="apprF" data-k="st"><option value="">전체상태</option>${["pending", "approved", "rejected", "withdrawn"].map((s) => `<option value="${s}" ${f.st === s ? "selected" : ""}>${APPR_ST[s][0]}</option>`).join("")}</select>
+  const showBox = (k, li) => li.length || tab[0] === k || ["todo", "going", "done"].includes(k);
+  return `<div class="page appr-page2">
+    <div class="appr-head"><h1>전자결재</h1><span class="grow"></span>
+      ${isRealAdmin() ? `<button class="btn sm" data-act="formAdmin">양식 등록</button><button class="btn sm" data-act="lineAdmin">기본 결재선${baseLine() ? " 🔒" : ""}</button>` : ""}
+      <button class="btn primary" data-act="newAppr">✎ 결재 올리기</button></div>
+    <div class="tabs appr-tabs">${boxes.filter(([k, , li]) => showBox(k, li)).map(([k, , li]) => tabBtn(k, shortL[k], li.length)).join("")}${isAdmin() ? tabBtn("admin", "전체 문서 조회", 0) : ""}</div>
+      ${tab[0] === "admin" ? `<div class="card appr-filter"><select class="input" data-act-change="apprF" data-k="st"><option value="">전체상태</option>${["pending", "approved", "rejected", "withdrawn"].map((st) => `<option value="${st}" ${f.st === st ? "selected" : ""}>${APPR_ST[st][0]}</option>`).join("")}</select>
         <div class="row" style="gap:6px"><input type="date" class="input" value="${esc(f.from || "")}" data-act-change="apprF" data-k="from"><span>-</span><input type="date" class="input" value="${esc(f.to || "")}" data-act-change="apprF" data-k="to"></div>
-        <form class="row" style="gap:6px" data-form="apprQ"><input class="input" name="q" value="${esc(f.q || "")}" placeholder="제목 / 기안자 / 기안부서 / 양식명"><button class="btn primary">조회</button></form></div>` : ""}
-      <div class="card table-wrap"><table class="table appr-t"><thead><tr><th>문서상태</th><th>문서명</th><th class="hide-m">진행단계</th><th class="hide-m">기안부서</th><th>기안자</th><th class="hide-m">기안일</th></tr></thead><tbody>
+        <form class="row grow" style="gap:6px;min-width:220px" data-form="apprQ"><input class="input grow" name="q" value="${esc(f.q || "")}" placeholder="제목 / 기안자 / 사업장 / 양식명"><button class="btn primary">조회</button></form></div>` : ""}
+      <div class="card table-wrap"><table class="table appr-t"><thead><tr><th>문서상태</th><th>문서명</th><th class="hide-m">진행단계</th><th class="hide-m">사업장</th><th>기안자</th><th class="hide-m">기안일</th></tr></thead><tbody>
         ${list.map((a) => { const [l, c] = apprState(a); const n = (a.line || []).length; const d = apprDone(a); return `<tr data-act="openAppr" data-id="${a.id}" style="cursor:pointer"><td><span class="chip ${c}">${myTurn(a) ? "내 차례" : l}</span></td><td><div style="font-weight:700" class="ellipsis">${esc(a.title)}</div><div class="muted" style="font-size:12px">${esc(a.type)}${a.amount ? " · " + won(a.amount) : ""}${(a.files || []).length ? " · 📎" + a.files.length : ""}</div></td>
-          <td class="hide-m"><div class="pbar"><i style="width:${n ? (d / n) * 100 : 0}%"></i><span>${d}/${n}</span></div></td><td class="hide-m">${esc(apprDept(a.author))}</td><td>${esc(uName(a.author))}</td><td class="hide-m">${ymd(new Date(a.at)).slice(5)}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">문서가 없어요</div></td></tr>`}
+          <td class="hide-m"><div class="pbar"><i style="width:${n ? (d / n) * 100 : 0}%"></i><span>${d}/${n}</span></div></td><td class="hide-m">${esc((a.data || {}).place || apprDept(a.author))}</td><td>${esc((a.data || {}).name || uName(a.author))}</td><td class="hide-m">${ymd(new Date(a.at)).slice(5)}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">${tab[0] === "todo" ? "결재할 문서가 없어요 👍" : "문서가 없어요"}</div></td></tr>`}
       </tbody></table></div>
-    </section></div>`;
+  </div>`;
 }
 
 // ── 문서 보기 (전체 화면) ──

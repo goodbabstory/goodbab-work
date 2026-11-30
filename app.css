@@ -599,3 +599,17 @@ html.locked .content { overflow: hidden; }
 .paper-note { font-size: 12.5px; color: #555; margin: 18px 0 0; padding-left: 18px; line-height: 1.8; }
 .paper-foot { text-align: center; font-weight: 700; margin: 24px 0 0; letter-spacing: 1px; }
 .paper-t.rows input.pin { min-width: 60px; }
+
+/* ── 전자결재: 가로 탭 ── */
+.appr-page2 { max-width: 1180px; }
+.appr-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.appr-head h1 { font-size: 24px; font-weight: 800; }
+.appr-tabs { margin-bottom: 14px; scrollbar-width: none; }
+.appr-tabs::-webkit-scrollbar { display: none; }
+.appr-tabs button { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; padding: 10px 14px; }
+.appr-tabs .cnt-b { height: 19px; min-width: 19px; font-size: 11px; }
+@media (max-width: 760px) {
+  .appr-head h1 { display: none; }
+  .appr-head .btn.primary { flex: 1; justify-content: center; }
+  .appr-tabs button { font-size: 14px; padding: 9px 10px; }
+}
