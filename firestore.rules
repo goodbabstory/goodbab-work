@@ -1,0 +1,145 @@
+rules_version = '2';
+// 꽃밥이야기 업무일지 (flowerrice) + 꽃밥워크 보안 규칙
+// Firebase 콘솔 > Flowerrice 프로젝트 > Firestore Database > 규칙 탭에 이 내용을 통째로 붙여 넣고 게시하세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function authed() { return request.auth != null; }
+    function meDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return authed() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && meDoc().active == true; }
+    function isAdmin() { return active() && meDoc().role == 'admin'; }
+    function isExec() { return active() && meDoc().role == 'exec'; }
+    function isStaffOf(sid) { return active() && meDoc().role == 'staff' && meDoc().storeId == sid; }
+    function canRead(sid) { return isAdmin() || isExec() || isStaffOf(sid); }
+    function canWrite(sid) { return isAdmin() || isStaffOf(sid); }
+    function booted() { return exists(/databases/$(database)/documents/meta/bootstrap); }
+
+    // ── 꽃밥워크 초대 링크 ──
+    function invitePath(t) { return /databases/$(database)/documents/work_invites/$(t); }
+    function inviteOK(t) {
+      return exists(invitePath(t))
+        && get(invitePath(t)).data.used == false
+        && get(invitePath(t)).data.expiresAt > request.time.toMillis();
+    }
+
+    // 최초 1회 관리자 계정 생성 표시
+    match /meta/bootstrap {
+      allow get: if true;
+      allow create: if authed() && !booted() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+    match /meta/{doc} {
+      allow read, write: if doc != 'bootstrap' && isAdmin();
+    }
+
+    // 아이디(이름) → 로그인용 내부 주소. 목록 조회는 불가, 개별 조회만 가능
+    match /loginIndex/{key} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (authed() && !booted())
+        // 꽃밥워크 초대로 가입: 본인 계정 주소와 아이디가 맞을 때만
+        || (authed()
+            && request.resource.data.uid == request.auth.uid
+            && request.auth.token.email == 'u' + key + '.1@flowerrice.example.com'
+            && request.resource.data.email == request.auth.token.email
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('_invite', null) is string);
+      allow update, delete: if isAdmin();
+    }
+
+    // 계정 정보
+    match /users/{uid} {
+      allow read: if active() || (authed() && request.auth.uid == uid);
+      // 최초 관리자: 아직 아무도 없을 때 본인 문서를 관리자 권한으로 1회 생성
+      allow create: if isAdmin()
+        || (authed() && request.auth.uid == uid && !booted()
+            && request.resource.data.role == 'admin'
+            && existsAfter(/databases/$(database)/documents/meta/bootstrap))
+        // 꽃밥워크 초대로 가입: 관리자가 정한 이름·권한·사업장 그대로, 초대장은 같은 묶음에서 '사용함'으로 바뀌어야 함
+        || (authed() && request.auth.uid == uid
+            && request.resource.data._invite is string
+            && inviteOK(request.resource.data._invite)
+            && request.resource.data.keys().hasOnly(['name', 'displayName', 'title', 'role', 'storeId', 'empType', 'active', 'mustChangePw', 'createdAt', '_invite'])
+            && request.resource.data.displayName == get(invitePath(request.resource.data._invite)).data.displayName
+            && request.resource.data.role == get(invitePath(request.resource.data._invite)).data.role
+            && request.resource.data.storeId == get(invitePath(request.resource.data._invite)).data.storeId
+            && request.resource.data.empType == get(invitePath(request.resource.data._invite)).data.empType
+            && request.resource.data.active == true
+            && request.resource.data.mustChangePw == false
+            && getAfter(invitePath(request.resource.data._invite)).data.usedBy == uid);
+      // 본인은 '비밀번호 변경 필요' 표시만 끌 수 있음
+      allow update: if isAdmin()
+        || (authed() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePw'])
+            && request.resource.data.mustChangePw == false);
+      allow delete: if isAdmin();
+    }
+
+    // 사업장 설정 (메뉴 켜고 끄기, 파출 이름, 거래처 등)
+    match /stores/{sid} {
+      allow read: if canRead(sid);
+      allow write: if isAdmin();
+
+      // 품목 등 설정
+      match /config/{doc} {
+        allow read: if canRead(sid);
+        allow write: if isAdmin();
+        // 직원은 자기 사업장 품목의 이름, 규격, 단가 등을 고칠 수 있음 (새로 만들거나 지우는 것은 관리자만)
+        allow update: if canWrite(sid);
+      }
+
+      // 업무일지, 재고, 현금출납장 기록
+      match /data/{docId} {
+        allow read: if canRead(sid);
+        // 기록할 때는 반드시 같은 묶음 안에 변경이력(history)이 함께 저장되어야 함
+        allow create, update: if canWrite(sid)
+          && request.resource.data._by == request.auth.uid
+          && request.resource.data._hid is string
+          && existsAfter(/databases/$(database)/documents/history/$(request.resource.data._hid))
+          && getAfter(/databases/$(database)/documents/history/$(request.resource.data._hid)).data.by == request.auth.uid
+          && getAfter(/databases/$(database)/documents/history/$(request.resource.data._hid)).data.docKey == sid + '/' + docId;
+        // 기록은 누구도 삭제할 수 없음 (지워도 빈 값으로 바뀔 뿐 이력에 남음)
+        allow delete: if false;
+      }
+    }
+
+    // 변경이력: 추가만 가능. 수정 전 값(before)은 한번 적히면 바꾸거나 지울 수 없음
+    match /history/{hid} {
+      allow read: if isAdmin() || isExec();
+      allow create: if active()
+        && request.resource.data.by == request.auth.uid
+        && (request.resource.data.sid == '_admin' ? isAdmin() : canWrite(request.resource.data.sid));
+      allow update: if active()
+        && resource.data.by == request.auth.uid
+        && request.resource.data.by == resource.data.by
+        && request.resource.data.sid == resource.data.sid
+        && request.resource.data.docKey == resource.data.docKey
+        && request.resource.data.get('at', null) == resource.data.get('at', null)
+        && request.resource.data.get('before', {}).diff(resource.data.get('before', {})).removedKeys().size() == 0
+        && request.resource.data.get('before', {}).diff(resource.data.get('before', {})).changedKeys().size() == 0;
+      allow delete: if false;
+    }
+
+    // ══ 꽃밥워크 (goodbab-work) ══
+    // 모든 글·프로젝트·일정·결재·채팅에는 사업장(sid)이 붙어 있어요.
+    // 관리자·임원은 모든 사업장, 직원은 자기 사업장 것만 읽고 쓸 수 있어요. ('hq' = 본사: 관리자·임원만)
+    function wsRead() { return isAdmin() || isExec() || isStaffOf(resource.data.sid); }
+    function wsWrite() { return isAdmin() || isExec() || isStaffOf(request.resource.data.sid); }
+
+    match /work_projects/{id}  { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+    match /work_posts/{id}     { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+    match /work_events/{id}    { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+    match /work_approvals/{id} { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+    match /work_msgs/{id}      { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+
+    // 초대장: 관리자만 만들고 지움. 링크를 받은 사람은 그 초대장 하나만 읽고, 가입할 때 '사용함'으로만 바꿀 수 있음
+    match /work_invites/{token} {
+      allow get: if true;
+      allow list, create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (authed() && resource.data.used == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedBy', 'usedAt'])
+            && request.resource.data.used == true
+            && request.resource.data.usedBy == request.auth.uid);
+    }
+  }
+}

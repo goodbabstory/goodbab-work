@@ -19,34 +19,27 @@
 | 채팅 | 회사 전체방 + 프로젝트마다 채팅방 |
 | 업무일지 | 누르면 업무일지 사이트(flowerrice)가 열려요 |
 
+## 사업장별 공유
+- 모든 프로젝트·글·일정·결재·채팅은 **사업장 단위**로 나뉘어요. (꽃밥에피다 / 보자기꽃밥 / 꽃밥마켓 / 본사)
+- **직원**: 자기 사업장 것만 보고 쓸 수 있어요. 매출도 자기 매장만 보여요.
+- **관리자·임원**: 모든 사업장을 볼 수 있고, 왼쪽 위에서 사업장을 골라 볼 수 있어요. 본사 프로젝트는 관리자·임원만 봐요.
+- 화면에서만 숨기는 게 아니라 Firebase 규칙에서도 막혀 있어요.
+
+## 직원 관리 (관리자)
+- 왼쪽 메뉴 **직원 관리** → **직원 초대하기**: 이름·직책·사업장을 정하면 초대 링크가 만들어져요. 카톡으로 보내 주세요.
+- 직원은 링크에서 **아이디와 비밀번호를 직접 정해서 가입**해요. 링크는 7일 동안, 한 번만 쓸 수 있어요.
+- 가입한 계정은 **업무일지에서도 같은 아이디로 로그인**돼요. (업무일지 계정과 같은 계정이에요)
+- 직원을 누르면 표시 이름, 직책, 사업장, 권한을 바꿀 수 있고, 퇴사하면 **사용 중지**해요. (두 앱 모두 로그인이 막히고, 기록은 남아요)
+- 비밀번호 초기화는 업무일지 관리자 화면에서 해요.
+
 ## 로그인
-- **업무일지와 같은 아이디·비밀번호**로 로그인해요. 계정은 업무일지 관리자 화면에서 만들어요.
-- 로그인 화면의 **체험판으로 둘러보기**는 예시 데이터로 화면을 미리 보는 기능이에요. 이 브라우저에만 저장돼요.
+- **업무일지와 같은 아이디·비밀번호**로 로그인해요.
+- 로그인 화면의 **체험판으로 둘러보기**는 예시 데이터로 화면을 미리 보는 기능이에요. 이 브라우저에만 저장돼요. (오른쪽 위 내 이름 → 다른 사람으로 보기)
 
-## 처음 한 번: Firebase 규칙 추가 (꼭 해 주세요)
-꽃밥워크는 업무일지와 같은 Firebase(**flowerrice**)를 쓰고, 데이터는 `work_`로 시작하는 칸에 따로 저장해요. 업무일지 데이터는 읽기만 해요.
-
-Firebase 콘솔 → Firestore Database → **규칙** 탭에서, 기존 규칙은 그대로 두고
-`match /databases/{database}/documents {` 바로 아래에 다음을 **추가**한 뒤 **게시**해 주세요.
-
-```
-    // ── 꽃밥워크 ──
-    function workUser() {
-      return request.auth != null
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active != false;
-    }
-    match /work_projects/{id}  { allow read, write: if workUser(); }
-    match /work_posts/{id}     { allow read, write: if workUser(); }
-    match /work_events/{id}    { allow read, write: if workUser(); }
-    match /work_approvals/{id} { allow read, write: if workUser(); }
-    match /work_msgs/{id}      { allow read, write: if workUser(); }
-    // 직원 목록(참여자 초대·결재선 고르기)에 필요해요
-    match /users/{uid}         { allow read: if workUser(); }
-```
-
-> 규칙을 넣기 전에 로그인하면 화면 위에 빨간 안내가 떠요.
-> 매출은 업무일지 규칙을 그대로 따라요. 관리자·임원은 모든 매장, 직원은 자기 매장만 보일 수 있어요.
+## Firebase 규칙 (꼭 해 주세요)
+이 저장소의 **`firestore.rules`** 파일 내용을 통째로 복사해서
+Firebase 콘솔 → **Flowerrice** 프로젝트 → Firestore Database → **규칙** 탭에 붙여 넣고 **게시**해 주세요.
+업무일지 규칙은 그대로 들어 있고, 꽃밥워크 부분(사업장별 공유, 초대 가입)이 더해져 있어요.
 
 ## 설정 바꾸기 (`config.js`)
 앱 이름, 회사 이름, 업무일지 주소, Firebase 설정, 매장 목록, 결재 문서 종류가 모두 이 파일에 있어요.
