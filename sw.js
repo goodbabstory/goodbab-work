@@ -1,5 +1,5 @@
 // 꽃밥워크: 앱 껍데기만 보관해요. 데이터는 항상 Firebase에서 받아와요.
-const C = "goodbab-work-v0.4";
+const C = "goodbab-work-v0.5";
 const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./config.js", "./manifest.json", "./icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

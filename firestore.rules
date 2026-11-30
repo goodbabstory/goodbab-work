@@ -120,22 +120,70 @@ service cloud.firestore {
     }
 
     // ══ 꽃밥워크 (goodbab-work) ══
-    // 모든 글·프로젝트·일정·결재·채팅에는 사업장(sid)이 붙어 있어요.
-    // 관리자·임원은 모든 사업장, 직원은 자기 사업장 것만 읽고 쓸 수 있어요.
-    // ('hq' = 본사: 관리자·임원만, 'every' = 전 사업장 공통: 모든 직원)
-    function wsRead() { return isAdmin() || isExec() || isStaffOf(resource.data.sid) || (active() && resource.data.sid == 'every'); }
-    function wsWrite() { return isAdmin() || isExec() || isStaffOf(request.resource.data.sid) || (active() && request.resource.data.sid == 'every'); }
+    // · 프로젝트: 사업장과 상관없이 구성원(members)만 봐요. '회사 공개' 프로젝트는 직원 누구나 찾아서 참여할 수 있어요.
+    // · 외부(거래처, role 'guest'): 초대받은 프로젝트와 그 글·채팅만 볼 수 있어요.
+    // · 사업장 일정·사업장 전체방: 관리자·임원은 전체, 직원은 자기 사업장 + 'every'(전 사업장 공통)
+    // · 전자결재: 기안자와 결재선에 든 사람 (관리자·임원은 전체)
+    function me() { return request.auth.uid; }
+    function employee() { return active() && meDoc().role != 'guest'; }
+    function wsOK(sid) { return isAdmin() || isExec() || isStaffOf(sid) || (employee() && sid == 'every'); }
+    function projPath(pid) { return /databases/$(database)/documents/work_projects/$(pid); }
+    function memberOf(pid) { return active() && exists(projPath(pid)) && me() in get(projPath(pid)).data.members; }
+    function onlyAddsMe() {
+      return request.resource.data.members.toSet() == resource.data.members.toSet().union([me()].toSet());
+    }
 
-    match /work_projects/{id}  { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
-    match /work_posts/{id}     { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
-    match /work_events/{id}    { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
-    match /work_approvals/{id} { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
-    match /work_msgs/{id}      { allow read, delete: if wsRead(); allow create: if wsWrite(); allow update: if wsRead() && wsWrite(); }
+    match /work_projects/{pid} {
+      allow read: if active() && (me() in resource.data.members || isAdmin() || isExec() || (employee() && resource.data.open == true));
+      allow create: if employee() && request.resource.data.owner == me() && me() in request.resource.data.members;
+      allow update: if (employee() && me() in resource.data.members)
+        || isAdmin()
+        // 외부 구성원은 즐겨찾기·최근 글 시각만 바꿀 수 있어요
+        || (active() && me() in resource.data.members && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fav', 'lastAt']))
+        // 공개 프로젝트에 직원이 스스로 참여 (임원은 비공개도)
+        || (((employee() && resource.data.open == true) || isExec()) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members']) && onlyAddsMe())
+        // 외부인 초대 링크로 가입: 가입하는 같은 묶음에서 그 프로젝트에 자기만 추가
+        || (authed() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', '_inv']) && onlyAddsMe()
+            && get(invitePath(request.resource.data._inv)).data.projectId == pid
+            && getAfter(invitePath(request.resource.data._inv)).data.usedBy == me());
+      allow delete: if employee() && (resource.data.owner == me() || isAdmin());
+    }
+    match /work_posts/{id} {
+      allow read: if memberOf(resource.data.projectId);
+      allow create: if memberOf(request.resource.data.projectId) && request.resource.data.author == me();
+      allow update: if memberOf(resource.data.projectId) && request.resource.data.projectId == resource.data.projectId && request.resource.data.author == resource.data.author;
+      allow delete: if memberOf(resource.data.projectId) && (resource.data.author == me() || isAdmin());
+    }
+    match /work_msgs/{id} {
+      allow read: if resource.data.kind == 'proj' ? memberOf(resource.data.projectId) : wsOK(resource.data.sid);
+      allow create: if request.resource.data.uid == me() && (request.resource.data.kind == 'proj' ? memberOf(request.resource.data.projectId) : wsOK(request.resource.data.sid));
+      allow update, delete: if active() && resource.data.uid == me();
+    }
+    match /work_events/{id} {
+      allow read: if active() && (resource.data.owner == me() || (resource.data.scope == 'team' && wsOK(resource.data.sid)));
+      allow create: if employee() && request.resource.data.owner == me() && (request.resource.data.scope == 'personal' || wsOK(request.resource.data.sid));
+      allow update: if employee() && (resource.data.owner == me() || (isAdmin() && resource.data.scope == 'team'))
+        && request.resource.data.owner == resource.data.owner && (request.resource.data.scope == 'personal' || wsOK(request.resource.data.sid));
+      allow delete: if employee() && (resource.data.owner == me() || (isAdmin() && resource.data.scope == 'team'));
+    }
+    match /work_approvals/{id} {
+      allow read: if employee() && (isAdmin() || isExec() || resource.data.author == me() || me() in resource.data.approvers);
+      allow create: if employee() && request.resource.data.author == me() && request.resource.data.approvers is list;
+      allow update: if employee() && (resource.data.author == me() || me() in resource.data.approvers)
+        && request.resource.data.author == resource.data.author && request.resource.data.approvers == resource.data.approvers;
+      allow delete: if false;
+    }
 
-    // 초대장: 관리자만 만들고 지움. 링크를 받은 사람은 그 초대장 하나만 읽고, 가입할 때 '사용함'으로만 바꿀 수 있음
+    // 초대장: 직원 초대는 관리자만, 외부인 초대는 그 프로젝트의 직원 구성원도 만들 수 있어요.
+    // 링크를 받은 사람은 그 초대장 하나만 읽고, 가입할 때 '사용함'으로만 바꿀 수 있어요.
     match /work_invites/{token} {
       allow get: if true;
-      allow list, create, delete: if isAdmin();
+      allow list: if isAdmin() || (employee() && resource.data.createdBy == me());
+      allow create: if isAdmin()
+        || (employee() && request.resource.data.createdBy == me() && request.resource.data.role == 'guest'
+            && request.resource.data.storeId == null && request.resource.data.used == false
+            && memberOf(request.resource.data.projectId));
+      allow delete: if isAdmin() || (employee() && resource.data.createdBy == me() && resource.data.used == false);
       allow update: if isAdmin()
         || (authed() && resource.data.used == false
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedBy', 'usedAt'])
