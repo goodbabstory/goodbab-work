@@ -585,7 +585,7 @@ function render() {
     if (rr.name === "chat" && ui.room && !document.hidden) markChatSeen(ui.room);
     checkNew();
   }
-  if (!ME) { app.innerHTML = route().name === "join" ? joinView(route().id) : authReady ? loginView() : '<div class="boot">불러오는 중…</div>'; return; }
+  if (!ME) { app.innerHTML = route().name === "join" ? joinView(route().id) : authReady ? loginView() : '<div class="boot">불러오는 중…</div>'; syncWorklog(); return; }
   const r = route();
   // 다시 그려도 입력 중인 글자·커서가 사라지지 않게
   const act = document.activeElement; const focusId = act && act.id && app.contains(act) ? act.id : null;
@@ -600,18 +600,20 @@ function render() {
   const msgsEl = $(".chat-msgs", app); if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
   if (ui.modalPost) { const m = document.getElementById("post-modal"); const x = D.posts[ui.modalPost]; if (m && x) { const ae = document.activeElement; const keep = ae && m.contains(ae) && ae.id ? [ae.id, ae.value] : null; m.innerHTML = postView(x); if (keep) { const el = document.getElementById(keep[0]); if (el) { el.value = keep[1]; el.focus(); } } } else if (!m) ui.modalPost = null; else if (!x) closeModal(); }
   if (ui.scrollPost) { const t = document.getElementById("post-" + ui.scrollPost); ui.scrollPost = null; if (t) { t.scrollIntoView({ block: "center" }); t.classList.add("flash"); } }
+  syncWorklog();
 }
 
 const NAV = [
   { k: "home", t: "홈", i: "home", h: "#/" },
   { k: "projects", t: "프로젝트", i: "folder", h: "#/projects" },
+  { k: "worklog", t: "업무일지", i: "book", h: "#/worklog" },
   { k: "sales", t: "매출", i: "sales", h: "#/sales" },
   { k: "calendar", t: "캘린더", i: "cal", h: "#/calendar" },
   { k: "approval", t: "전자결재", i: "appr", h: "#/approval" },
   { k: "chat", t: "채팅", i: "chat", h: "#/chat" },
 ];
-const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색" };
-const worklogLink = (cls, inner) => (CFG.worklogUrl ? `<a class="${cls}" href="${esc(CFG.worklogUrl)}" target="_blank" rel="noopener">${inner}</a>` : "");
+const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색", worklog: "업무일지" };
+const worklogLink = (cls, inner) => (isGuest() ? "" : `<a class="${cls}" href="#/worklog">${inner}</a>`);
 const navOn = (k, r) => (r.name === k || (k === "projects" && r.name === "project") ? "on" : "");
 
 function shell(r) {
@@ -621,14 +623,13 @@ function shell(r) {
   const mTitle = proj ? proj.name : r.name === "chat" && ui.room && isMobile() ? roomName(ui.room) : TITLES[r.name] || CFG.appName;
   const mBack = !!proj || (r.name === "chat" && ui.room && isMobile());
   const nav = isGuest() ? NAV.filter((n) => ["projects", "chat"].includes(n.k)) : NAV;
-  const mnav = isGuest() ? [NAV[1], NAV[5], { k: "more", t: "더보기", i: "more", h: "#/more" }] : [NAV[0], NAV[1], NAV[5], NAV[2], { k: "more", t: "더보기", i: "more", h: "#/more" }];
+  const mnav = isGuest() ? [NAV[1], NAV[6], { k: "more", t: "더보기", i: "more", h: "#/more" }] : [NAV[0], NAV[1], NAV[2], NAV[6], { k: "more", t: "더보기", i: "more", h: "#/more" }];
   const chatN = NOTI.reads ? chatUnreadTotal() : 0;
   return `
   <div class="shell ${ui.sideOpen ? "" : "side-closed"}">
     <nav class="rail">
       <a class="rail-logo" href="#/" title="${esc(CFG.appName)}"><img src="icon-192.png" alt=""></a>
       ${nav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r)}">${ic(n.i)}<span>${n.t}</span>${n.k === "approval" && apprCount ? `<span class="badge" style="top:4px;right:8px">${apprCount}</span>` : n.k === "projects" && unreadN ? `<span class="badge" style="top:4px;right:8px">${unreadN > 99 ? "99+" : unreadN}</span>` : n.k === "chat" && chatN ? `<span class="badge" style="top:4px;right:8px">${chatN > 99 ? "99+" : chatN}</span>` : ""}</a>`).join("")}
-      ${isGuest() ? "" : worklogLink("", `${ic("book")}<span>업무일지</span>`)}
       <span class="spacer"></span>
       <a href="#/" data-act="logout" title="로그아웃">${ic("out")}<span>로그아웃</span></a>
     </nav>
@@ -653,8 +654,31 @@ function shell(r) {
     </div>
   </div>
   <nav class="mnav" style="grid-template-columns:repeat(${mnav.length},1fr)">
-    ${mnav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r) || (n.k === "more" && ["approval", "tasks", "more", "calendar", "admin"].includes(r.name) ? "on" : "")}">${ic(n.i)}<span>${n.t}</span>${n.k === "more" && apprCount ? `<span class="badge">${apprCount}</span>` : n.k === "chat" && chatN ? `<span class="badge">${chatN > 99 ? "99+" : chatN}</span>` : n.k === "projects" && unreadN ? `<span class="badge">${unreadN > 99 ? "99+" : unreadN}</span>` : ""}</a>`).join("")}
+    ${mnav.map((n) => `<a href="${n.h}" class="${navOn(n.k, r) || (n.k === "more" && ["approval", "tasks", "more", "calendar", "admin", "sales"].includes(r.name) ? "on" : "")}">${ic(n.i)}<span>${n.t}</span>${n.k === "more" && apprCount ? `<span class="badge">${apprCount}</span>` : n.k === "chat" && chatN ? `<span class="badge">${chatN > 99 ? "99+" : chatN}</span>` : n.k === "projects" && unreadN ? `<span class="badge">${unreadN > 99 ? "99+" : unreadN}</span>` : ""}</a>`).join("")}
   </nav>`;
+}
+
+// ── 업무일지: 꽃밥워크 안에 그대로 띄워요 ──
+// 화면을 다시 그릴 때마다 새로 불러오지 않도록 iframe은 #app 밖에 한 번만 만들고 위치만 맞춰요.
+function worklogView() {
+  if (MODE === "demo") return `<div class="empty" style="padding:60px 10px">체험판에서는 업무일지를 열 수 없어요.<br>실제 계정으로 로그인하면 이 자리에 업무일지가 바로 보여요.</div>`;
+  return `<div class="wl-ph"></div>`;
+}
+let wlHost = null;
+function syncWorklog() {
+  const on = ME && MODE === "fb" && !isGuest() && route().name === "worklog";
+  if (!on) { if (wlHost) { if (!ME) { wlHost.remove(); wlHost = null; } else wlHost.style.display = "none"; } document.documentElement.classList.remove("wl-on"); return; }
+  if (!wlHost) {
+    wlHost = document.createElement("div"); wlHost.id = "wl-host";
+    wlHost.innerHTML = `<iframe src="${esc(CFG.worklogUrl || "worklog/")}?embed=1" title="업무일지" allow="clipboard-write"></iframe>`;
+    document.body.insertBefore(wlHost, $("#modal-root"));
+  }
+  document.documentElement.classList.add("wl-on");
+  const vis = (sel) => { const el = $(sel, app); return el && getComputedStyle(el).display !== "none" ? el.getBoundingClientRect() : null; };
+  const head = vis(".mtop") || vis(".topbar"); const nav = vis(".mnav"); const c = $(".content", app);
+  const top = head ? head.bottom : 0; const bottom = nav ? nav.top : window.innerHeight;
+  const left = isMobile() || !c ? 0 : c.getBoundingClientRect().left;
+  Object.assign(wlHost.style, { display: "block", top: top + "px", left: left + "px", height: Math.max(0, bottom - top) + "px" });
 }
 
 function blockedNote() {
@@ -683,7 +707,7 @@ function sideView(r) {
       ${item("#/approval", "appr", "전자결재", r.name === "approval", apprCount ? `<span class="chip bad">${apprCount}</span>` : "")}
       ${item("#/chat", "chat", "채팅", r.name === "chat")}
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리", r.name === "admin") : ""}
-      ${worklogLink("", `${ic("book")}<span class="grow">업무일지</span><span class="muted" style="display:grid">${ic("ext")}</span>`)}
+      ${isGuest() ? "" : item("#/worklog", "book", "업무일지", r.name === "worklog")}
     </nav>`}
     ${favs.length ? `<div class="side-sec">즐겨찾기</div><nav class="side-proj">${favs.map((p) => `<a href="#/project/${p.id}"><span class="dot" style="background:${p.color}"></span><span class="grow ellipsis">${esc(p.name)}</span>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}</a>`).join("")}</nav>` : ""}
     <div class="side-sec">최근 업데이트</div>
@@ -723,6 +747,7 @@ function pageView(r) {
     case "project": return projectView(r.id);
     case "tasks": return tasksView();
     case "sales": return salesView();
+    case "worklog": return worklogView();
     case "calendar": return calendarView();
     case "approval": return approvalView();
     case "chat": return chatView();
@@ -1457,10 +1482,10 @@ function moreView() {
     <div class="row" style="padding:8px 0 18px">${avatar(ME.uid, "lg")}<div><b style="font-size:17px">${esc(dn(ME))}</b><div class="muted" style="font-size:13px">${esc(roleText(ME))}</div></div></div>
     <div class="card card-body" style="padding-top:4px">
       ${isGuest() ? "" : item("#/approval", "appr", "전자결재", apprCount ? `<span class="chip bad">${apprCount}</span>` : "")}
+      ${isGuest() ? "" : item("#/sales", "sales", "금일 매출")}
       ${isGuest() ? "" : item("#/calendar", "cal", "캘린더")}
       ${isGuest() ? "" : item("#/tasks", "list", "전체 업무")}
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리") : ""}
-      ${CFG.worklogUrl && !isGuest() ? `<a class="list-item" style="padding:14px 4px" href="${esc(CFG.worklogUrl)}" target="_blank" rel="noopener"><span style="width:24px;display:grid">${ic("book")}</span><span class="title grow">업무일지</span><span class="muted" style="width:18px;display:grid">${ic("ext")}</span></a>` : ""}
     </div>
     <div class="card card-body" style="margin-top:12px;padding-top:4px">
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="installHelp"><span style="width:24px;display:grid">📲</span><span class="title grow" style="text-align:left">휴대폰 홈 화면에 앱으로 추가하기</span></button>
@@ -2062,7 +2087,7 @@ document.addEventListener("submit", (ev) => { const f = ev.target.closest("[data
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (modalRoot.innerHTML || dialogRoot.innerHTML) return; else if (ui.pop) { ui.pop = null; schedule(); } } });
 window.addEventListener("hashchange", () => { ui.pop = null; const r = route(); if (r.name !== "project") ui.projTab = "feed"; if (r.name !== "chat" && isMobile()) ui.room = null; closeModal(); render(); });
 let wasMobile = isMobile();
-window.addEventListener("resize", () => { if (isMobile() !== wasMobile) { wasMobile = isMobile(); schedule(); } });
+window.addEventListener("resize", () => { if (isMobile() !== wasMobile) { wasMobile = isMobile(); schedule(); } else syncWorklog(); });
 
 // ── 시작 ──
 async function onUser(u) {

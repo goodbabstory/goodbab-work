@@ -613,3 +613,11 @@ html.locked .content { overflow: hidden; }
   .appr-head .btn.primary { flex: 1; justify-content: center; }
   .appr-tabs button { font-size: 14px; padding: 9px 10px; }
 }
+
+/* ── 업무일지 (꽃밥워크 안에 띄움) ── */
+#wl-host { position: fixed; right: 0; z-index: 15; display: none; background: #fff; }
+#wl-host iframe { width: 100%; height: 100%; border: 0; display: block; }
+.wl-ph { height: 1px; }
+html.wl-on .content { overflow: hidden; }
+html.wl-on .shell .dropdown { z-index: 40; }
+.dropdown button > svg { width: 18px; height: 18px; flex: none; }

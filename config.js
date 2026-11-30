@@ -5,10 +5,10 @@
 self.WORK_CONFIG = { // (self = 페이지와 알림용 서비스워커 모두에서 읽혀요)
   appName: "꽃밥워크",
   company: "꽃밥이야기",
-  version: "0.17",
+  version: "0.18",
 
   // 업무일지 사이트 (메뉴의 '업무일지'를 누르면 열려요). 없으면 "" 로 두면 메뉴가 숨겨져요.
-  worklogUrl: "https://yeri099-oss.github.io/flowerrice/",
+  worklogUrl: "worklog/",
 
   // 로그인·데이터 저장소 (업무일지와 같은 Firebase). 웹사이트에 공개되는 값이라 괜찮아요.
   // null 로 두면 체험판(내 브라우저에만 저장)으로만 열려요.
