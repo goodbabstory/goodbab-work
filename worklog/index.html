@@ -439,6 +439,19 @@ html.notes-open table.t td.clip div.nt-x{display:block;-webkit-line-clamp:unset}
 .srow:hover{background:#f6f8fc}
 .srow b{display:block;margin-bottom:2px}
 .srow mark{background:#fff1a8;padding:0 1px;border-radius:3px}
+/* v0.32 일간 보기 가독성: 데스크탑 2단(왼쪽 숫자, 오른쪽 특이사항), 단어 단위 줄바꿈 */
+.daywrap{display:flex;flex-direction:column}.daywrap .dcol{display:contents}.daywrap .dmeta{order:-1}
+.daywrap .card{margin:0 0 12px}
+.f .val{word-break:keep-all;overflow-wrap:anywhere}
+.vgrid>.f.lg{background:#fafbfd;border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.vgrid>.f.lg .val{font-size:15.5px;line-height:1.85;color:#2a2f37;font-weight:400;letter-spacing:-.1px}
+@media(min-width:1000px){
+  .daywrap.two{max-width:1240px;display:grid;grid-template-columns:minmax(360px,430px) minmax(0,1fr);gap:0 18px;align-items:start}
+  .daywrap.two .dmeta{grid-column:1/-1}
+  .daywrap.two .dcol{display:block;min-width:0}
+  .daywrap.two .dcol+.dcol .card{padding:22px 28px}
+  .daywrap.two .dcol+.dcol .vgrid>.f.lg .val{font-size:16px}
+}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="../config.js"></script>
@@ -988,7 +1001,9 @@ const Log={
     const edit=S.edit;
     const pairSec=s=>s.fields.every(f=>f.ty==='pair'||f.ty==='calcpair');
     const pairHtml=s=>`<div class="pairs"><div></div><div class="ph">테이블</div><div class="ph">고객수</div>${s.fields.map(f=>{const v=fval(f,d)||[];const cell=i=>f.ty==='calcpair'?`<div class="ro" data-calc="${f.k}#${i?'G':'T'}">${v[i]==null?'-':won(v[i])}</div>`:edit?`<input inputmode="numeric" data-k="${f.k}${i?'G':'T'}" data-ty="int" value="${d[f.k+(i?'G':'T')]??''}">`:`<div class="pv">${v[i]==null?'-':won(v[i])}</div>`;return `<div class="pl">${esc(f.l)}</div>${cell(0)}${cell(1)}`;}).join('')}</div>`;
-    body.innerHTML='<div class="daywrap">'+(edit?'':this.meta(d))+secs.map(s=>{const wide=s.fields.some(f=>f.full||['mid','workers','people','peopleMemo'].includes(f.ty));return `<div class="card"><h3>${esc(s.t)}${s.hint&&!pairSec(s)?`<span class="hint">${esc(s.hint)}</span>`:''}</h3>${pairSec(s)?pairHtml(s):`<div class="${wide?'':'grid'} ${edit?'':'vgrid'}" style="display:grid;gap:${edit?10:8}px">${s.fields.map(f=>this.fieldHtml(f,d,edit)).join('')}</div>`}</div>`;}).join('')+'</div>';
+    const isNt=s=>s.fields.some(f=>f.ty==='long');const ntS=secs.filter(isNt);
+    const cardH=(s,i)=>{const wide=s.fields.some(f=>f.full||['mid','workers','people','peopleMemo'].includes(f.ty));return `<div class="card" style="order:${i}"><h3>${esc(s.t)}${s.hint&&!pairSec(s)?`<span class="hint">${esc(s.hint)}</span>`:''}</h3>${pairSec(s)?pairHtml(s):`<div class="${wide?'':'grid'} ${edit?'':'vgrid'}" style="display:grid;gap:${edit?10:8}px">${s.fields.map(f=>this.fieldHtml(f,d,edit)).join('')}</div>`}</div>`;};
+    body.innerHTML=`<div class="daywrap ${ntS.length?'two':''}">${edit?'':`<div class="dmeta">${this.meta(d)}</div>`}<div class="dcol">${secs.map((s,i)=>isNt(s)?'':cardH(s,i)).join('')}</div><div class="dcol">${secs.map((s,i)=>isNt(s)?cardH(s,i):'').join('')}</div></div>`;
     this.built=edit;
     if(!edit)return;
     $$('input[data-k],textarea[data-k]',body).forEach(el=>{const k=el.dataset.k,t=el.dataset.ty;
@@ -1000,7 +1015,7 @@ const Log={
   },
   fieldHtml(f,d,edit){const lab=`<label>${esc(f.l)}</label>`;
     if(f.ty==='calc'||f.ty==='calcpair')return `<div class="f">${lab}<div class="ro" data-calc="${f.k}">${ftext(f,d)||'-'}</div></div>`;
-    if(!edit){const t=ftext(f,d);const n=['money','int','pair'].includes(f.ty);return `<div class="f">${lab}<div class="val ${n?'n':''} ${t?'':'empty'}">${t?esc(t):'-'}</div></div>`;}
+    if(!edit){const t=ftext(f,d);const n=['money','int','pair'].includes(f.ty);return `<div class="f ${f.ty==='long'?'lg':''}">${f.ty==='long'?'':lab}<div class="val ${n?'n':''} ${t?'':'empty'}">${t?esc(t):'-'}</div></div>`;}
     if(f.ty==='money'||f.ty==='int'){const v=getPath(d,f.k);return `<div class="f">${lab}<input class="num" inputmode="numeric" data-k="${f.k}" data-ty="${f.ty}" value="${v==null?'':won(v)}"></div>`;}
     if(f.ty==='pair')return `<div class="f">${lab}<div class="pair"><input class="num" inputmode="numeric" placeholder="테이블" data-k="${f.k}T" data-ty="int" value="${d[f.k+'T']??''}"><input class="num" inputmode="numeric" placeholder="고객수" data-k="${f.k}G" data-ty="int" value="${d[f.k+'G']??''}"></div></div>`;
     if(f.ty==='text')return `<div class="f">${lab}<input data-k="${f.k}" value="${esc(getPath(d,f.k)??'')}"></div>`;
