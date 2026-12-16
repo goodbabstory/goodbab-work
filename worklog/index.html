@@ -1570,8 +1570,28 @@ const XL={
   find(map,pre){const k=Object.keys(map).find(k=>k.startsWith(pre));return k==null?-1:map[k];},
   // sheets: [{name, grid}] → {days:{date:{...}}, weeks:{}}
   shiftM(date,from,to){const mi=x=>{const[y,m]=x.split('-').map(Number);return y*12+m-1;};const[y,m,d]=date.split('-').map(Number);const t=y*12+m-1+mi(to)-mi(from);const nym=`${Math.floor(t/12)}-${pad(t%12+1)}`;return d>daysIn(nym)?null:`${nym}-${pad(d)}`;},
+  pidaOld(g,si,ym,fileYm,put){
+    const lab=r=>{for(let c=0;c<3;c++){const v=r&&r[c];if(v!=null&&typeof v==='string'&&v.trim())return this.norm(v);}return '';};
+    const map={};g.forEach((r,i)=>{const k=lab(r);if(k&&!(k in map))map[k]=i;});const R=pre=>this.find(map,pre);if(R('총매출')<0)return;
+    const cell=(r,c)=>r<0||!g[r]?null:g[r][c];
+    // 날짜 줄: 총 매출 위쪽에서 날짜가 가장 많은 줄
+    let dri=-1,best=0;for(let i=0;i<R('총매출');i++){const n=(g[i]||[]).filter(v=>v instanceof Date).length;if(n>best){best=n;dri=i;}}if(dri<0)return;const dr=g[dri];
+    const pair=v=>{if(v==null||v==='')return [null,null];const t=String(v).split(/[;:/,]/).map(x=>this.n(x));return [t[0]??null,t.length>1?t[1]??null:null];};
+    const money=(k,c)=>{const v=this.n(cell(R(k),c));return v?`${k.replace(/\s/g,'')} ${v.toLocaleString()}`:null;};
+    for(let c=2;c<dr.length;c++){if(!(dr[c] instanceof Date))continue;let d=this.date(dr[c],ym);
+      if(ymOf(d)!==ym&&fileYm&&fileYm!==ym)d=this.shiftM(d,fileYm,ym)||d;
+      if(ymOf(d)!==ym){if(d.slice(5,7)===ym.slice(5,7))d=`${ym}-${d.slice(8,10)}`;else continue;} // 연도만 예전 것
+      if(+d.slice(8,10)>daysIn(ym))continue;
+      const [rT,rG]=pair(cell(R('예약'),c)),[wT,wG]=pair(cell(R('비예약'),c));
+      const buys=['본사','생협','북촌','주류','산지직송','기타'].map(k=>money(k,c)).filter(Boolean);
+      const extra=[this.t(cell(R('주방이야기'),c))&&'주방: '+this.t(cell(R('주방이야기'),c)),money('배달매출',c)&&money('배달매출',c).replace('배달매출','배달 매출'),buys.length&&'매입: '+buys.join(', '),this.t(cell(R('내일휴무'),c))&&'내일 휴무: '+this.t(cell(R('내일휴무'),c))].filter(Boolean);
+      const hall=this.t(cell(R('홀이야기'),c));
+      put(d,{total:this.n(cell(R('총매출'),c)),cash:this.n(cell(R('현금'),c)),svc:this.n(cell(R('서비스'),c)),disc:this.n(cell(R('할인'),c)),
+        resvT:rT,resvG:rG,walkT:wT,walkG:wG,notes:[hall,...extra].filter(Boolean).join('\n\n')||null,inbound:this.t(cell(R('입고상품'),c)),
+        hourly:this.pm(cell(R('시급직'),c),true),staff:this.people(cell(R('금일근무'),c)),writers:this.people(cell(R('작성자'),c))});}},
   parse(sid,sheets,ym,fileYm){const out={days:{},weeks:{}};const put=(date,o)=>{const c={};for(const k in o)if(o[k]!=null)c[k]=o[k];if(Object.keys(c).some(k=>k!=='writers'))out.days[date]={...(out.days[date]||{}),...c};};
     sheets.forEach((sh,si)=>{const g=sh.grid;if(!g||!g.length)return;const map=this.rowMap(g);const R=pre=>this.find(map,pre);const cell=(r,c)=>r<0||!g[r]?null:g[r][c];
+      if(sid==='pida'&&R('총매출')<0){this.pidaOld(g,si,ym,fileYm,put);return;}
       if(sid==='pida'){if(R('총매출')<0)return;const dr=g[2]||[];
         const wantM=+(fileYm&&fileYm!==ym?fileYm:ym).slice(5,7);
         for(let c=2;c<=14;c+=2){let dn=this.n(dr[c]);
