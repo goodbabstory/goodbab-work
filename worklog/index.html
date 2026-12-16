@@ -400,7 +400,7 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 html.embed header.top .brand{display:none}
 html.embed #mOut,html.embed #mInst,html.embed #mUpd{display:none}
 /* 한 줄 머리: 사업장 탭(옆으로 밀기) + 메뉴 버튼만 */
-html.embed #app{padding:0 12px 96px;max-width:none}
+html.embed #app{padding:0 12px 96px;max-width:1480px;margin-inline:auto}
 html.embed header.top{padding:8px 0 6px}
 html.embed .topbar{display:flex!important;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-radius:18px}
 html.embed .topbar .tabs{flex:1;min-width:0;display:flex;flex-wrap:nowrap;overflow:hidden;margin:0;padding:2px;justify-content:flex-start}
@@ -430,8 +430,9 @@ table.t td.lk{background:#f6f7f9;color:#8a93a3}
 .mfull{width:100%}
 .mfull table.t{width:100%}
 table.t td.nt{min-width:90px;max-width:200px}
-table.t td.nt.ntm{min-width:280px;max-width:none;width:55%}
-table.t td.clip div.nt-x{max-height:none;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55}
+table.t td.nt.ntm{min-width:280px;max-width:none;width:50%}
+.mfull table.t th,.mfull table.t td,.mfull table.t td.n,.mfull table.t td.st,.mfull table.t td.txt{text-align:center}
+table.t td.clip div.nt-x{max-height:none;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55}
 html.notes-open table.t td.clip div.nt-x{display:block;-webkit-line-clamp:unset}
 .srow{padding:10px 8px;border-top:1px solid var(--line);cursor:pointer;line-height:1.6}
 .srow:hover{background:#f6f8fc}
