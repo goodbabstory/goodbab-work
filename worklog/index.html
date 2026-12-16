@@ -400,7 +400,7 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 html.embed header.top .brand{display:none}
 html.embed #mOut,html.embed #mInst,html.embed #mUpd{display:none}
 /* 한 줄 머리: 사업장 탭(옆으로 밀기) + 메뉴 버튼만 */
-html.embed #app{padding:0 12px 96px}
+html.embed #app{padding:0 12px 96px;max-width:none}
 html.embed header.top{padding:8px 0 6px}
 html.embed .topbar{display:flex!important;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-radius:18px}
 html.embed .topbar .tabs{flex:1;min-width:0;display:flex;flex-wrap:nowrap;overflow:hidden;margin:0;padding:2px;justify-content:flex-start}
@@ -427,6 +427,16 @@ td.cv-ok{color:#16a34a;font-weight:800}td.cv-no{color:#c7ccd6}td.cv-part{color:#
 #gearBtn{position:relative}
 .gbadge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#e5484d;color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center}
 table.t td.lk{background:#f6f7f9;color:#8a93a3}
+.mfull{width:100%}
+.mfull table.t{width:100%}
+table.t td.nt{min-width:90px;max-width:200px}
+table.t td.nt.ntm{min-width:280px;max-width:none;width:55%}
+table.t td.clip div.nt-x{max-height:none;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55}
+html.notes-open table.t td.clip div.nt-x{display:block;-webkit-line-clamp:unset}
+.srow{padding:10px 8px;border-top:1px solid var(--line);cursor:pointer;line-height:1.6}
+.srow:hover{background:#f6f8fc}
+.srow b{display:block;margin-bottom:2px}
+.srow mark{background:#fff1a8;padding:0 1px;border-radius:3px}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="../config.js"></script>
@@ -438,7 +448,8 @@ const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)
 const APP_VER=(self.WORK_CONFIG&&self.WORK_CONFIG.version)||'45';
 // 꽃밥워크 안에 들어가 있을 때 (같은 주소라 로그인도 함께 돼요)
 const EMBED=/[?&]embed=1/.test(location.search)||window.self!==window.top;
-if(EMBED)document.documentElement.classList.add('embed'); // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
+if(EMBED)document.documentElement.classList.add('embed');
+try{if(localStorage.getItem('fr_ntopen'))document.documentElement.classList.add('notes-open');}catch(e){} // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
 'use strict';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -949,11 +960,13 @@ const Log={
     const views=[['day','일간'],['week','주간'],['month','월간']];if(sid==='market')views.push(['check','점검표']);
     const unit=S.view==='check'?'day':S.view;
     const ul=unit==='day'&&DB.me.role!=='admin'&&!openDays().includes(S.date)&&unlockOf(sid,S.date);
-    v.innerHTML=`<div class="bar"><div class="seg">${views.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</div>${dateNav(unit)}<span class="sp"></span>${Xport.btn()}${canSeeHist()&&unit==='day'?'<button class="ibtn" id="dHist">기록 이력</button>':''}</div>${ul?`<div class="note" style="margin:0 0 10px">🔓 관리자 승인으로 ${fmtTs(ul.untilMs)}까지 이 날짜를 고칠 수 있어요.</div>`:''}<div id="logBody"></div>`;
+    v.innerHTML=`<div class="bar"><div class="seg">${views.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</div>${dateNav(unit)}<span class="sp"></span>${unit==='month'?`<button class="ibtn" id="ntOpen">${document.documentElement.classList.contains('notes-open')?'특이사항 줄이기':'특이사항 펼치기'}</button>`:''}<button class="ibtn" id="lgSearch">🔍 검색</button>${Xport.btn()}${canSeeHist()&&unit==='day'?'<button class="ibtn" id="dHist">기록 이력</button>':''}</div>${ul?`<div class="note" style="margin:0 0 10px">🔓 관리자 승인으로 ${fmtTs(ul.untilMs)}까지 이 날짜를 고칠 수 있어요.</div>`:''}<div id="logBody"></div>`;
     Xport.bind(v,()=>Xport.log(sid,ymOf(S.date)));
     $$('[data-v]',v).forEach(b=>b.onclick=async()=>{await Saver.flush();S.view=b.dataset.v;renderView();});
     bindDateNav(v,unit,()=>renderView());
     const hb=$('#dHist',v);if(hb)hb.onclick=()=>Hist.openDoc(sid,'daily_'+S.date);
+    const no=$('#ntOpen',v);if(no)no.onclick=()=>{const on=document.documentElement.classList.toggle('notes-open');try{localStorage.setItem('fr_ntopen',on?'1':'');}catch(e){}no.textContent=on?'특이사항 줄이기':'특이사항 펼치기';this.fitNotes(v);};
+    $('#lgSearch',v).onclick=()=>this.search(sid);
     const coll=`stores/${sid}/data`;this.built=false;this.wBuilt=null;this.ctx=null;this.weekRecalc=null;
     if(unit==='day')_viewUnsubs.push(DB.watch(`${coll}/daily_${S.date}`,d=>{this.doc=d||{};const q=Saver.q[sid+'|daily_'+S.date];if(q)for(const k in q.ch)setPath(this.doc,k,q.ch[k]);S.view==='check'?this.drawCheck():this.drawDay();}));
     else{const[a,b]=unit==='week'?weekRange(sid,S.date):[ymOf(S.date)+'-01',ymOf(S.date)+'-31'];
@@ -1087,11 +1100,28 @@ const Log={
 const fs=splitPairs(allFields(sid).filter(f=>f.m)).map(f=>f.ty==='pnum'&&f.base.ty==='calcpair'?{...f,ms:f.i?'고객수':'테이블'}:f);const td=today();const mores=allFields(sid).filter(f=>f.more);const cells=[...mores,{k:'notes',l:'특이사항'}];
     const days=[...Array(n)].map((_,i)=>`${ym}-${pad(i+1)}`);const ds=days.map(x=>docs['daily_'+x]||{});
     const kp=fs.filter(f=>f.k==='total'||f.k==='net');
-    body.innerHTML=`<div class="fitwrap mwrap"><div class="kpis k2">${kp.map(f=>`<div class="kpi"><span>${esc(f.l)} 월 합계</span><b>${this.sumCell(f,ds)||'-'}</b></div>`).join('')}</div><div class="tw fit" style="display:block"><table class="t nw"><thead><tr><th class="st">날짜</th>${fs.map(f=>`<th ${f.ms?'style="width:76px;min-width:76px"':''}>${esc(f.ms||f.l)}</th>`).join('')}${cells.map(f=>`<th>${esc(f.l)}</th>`).join('')}</tr></thead><tbody>
-    ${days.map((x,i)=>`<tr class="${x===td?'todayrow':''}"><td data-go="${x}" style="cursor:pointer;text-decoration:underline" class="st wk${dowOf(x)} ${x===td?'today':''}">${+x.slice(8)}일 (${DOW[dowOf(x)]})</td>${fs.map(f=>`<td class="${f.ty==='people'?'':'n'}">${esc(ftext(f,ds[i]))}</td>`).join('')}${cells.map(f=>`<td class="txt clip" data-note="${x}" data-nk="${f.k}" style="cursor:pointer;${f.k==='notes'?(mores.length?'min-width:240px;max-width:400px':''):'min-width:80px;max-width:130px'}"><div style="max-height:40px">${esc(String(ds[i][f.k]||'').slice(0,80))}</div>${ds[i][f.k]?'<div class="more">전체 보기</div>':''}</td>`).join('')}</tr>`).join('')}
+    body.innerHTML=`<div class="fitwrap mwrap mfull"><div class="kpis k2">${kp.map(f=>`<div class="kpi"><span>${esc(f.l)} 월 합계</span><b>${this.sumCell(f,ds)||'-'}</b></div>`).join('')}</div><div class="tw fit" style="display:block"><table class="t nw"><thead><tr><th class="st">날짜</th>${fs.map(f=>`<th ${f.ms?'style="width:76px;min-width:76px"':''}>${esc(f.ms||f.l)}</th>`).join('')}${cells.map(f=>`<th>${esc(f.l)}</th>`).join('')}</tr></thead><tbody>
+    ${days.map((x,i)=>`<tr class="${x===td?'todayrow':''}"><td data-go="${x}" style="cursor:pointer;text-decoration:underline" class="st wk${dowOf(x)} ${x===td?'today':''}">${+x.slice(8)}일 (${DOW[dowOf(x)]})</td>${fs.map(f=>`<td class="${f.ty==='people'?'':'n'}">${esc(ftext(f,ds[i]))}</td>`).join('')}${cells.map(f=>`<td class="txt clip nt ${f.k==='notes'?'ntm':''}" data-note="${x}" data-nk="${f.k}" style="cursor:pointer"><div class="nt-x">${esc(String(ds[i][f.k]||''))}</div>${ds[i][f.k]?'<div class="more">전체 보기</div>':''}</td>`).join('')}</tr>`).join('')}
     <tr class="tot"><td class="st tot">합계</td>${fs.map(f=>`<td class="n">${this.sumCell(f,ds)}</td>`).join('')}${cells.map(()=>'<td></td>').join('')}</tr></tbody></table></div></div><div class="muted" style="margin:8px 2px;text-align:center">날짜를 누르면 그날 일지로 이동하고, 특이사항${sid==='bojagi'?', 일일업무':''} 칸을 누르면 전체 내용이 창으로 뜹니다.</div>`;
-    $$('[data-go]',body).forEach(h=>h.onclick=()=>{S.date=h.dataset.go;S.view='day';renderView();});this.bindNotes(body);
+    $$('[data-go]',body).forEach(h=>h.onclick=()=>{S.date=h.dataset.go;S.view='day';renderView();});this.bindNotes(body);this.fitNotes(body);
   },
+  search(sid){const self=this;const fs=allFields(sid).filter(f=>!['money','int','calc','pnum','pair','calcpair'].includes(f.ty));if(!fs.some(f=>f.k==='notes'))fs.unshift({k:'notes',l:'특이사항',ty:'long'});
+    const mark=(t,ws)=>{let h=esc(t);ws.forEach(w=>{const re=new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');h=h.replace(re,x=>`<mark>${x}</mark>`);});return h;};
+    const snip=(t,w)=>{const i=t.toLowerCase().indexOf(w.toLowerCase());if(i<0)return t.slice(0,140);const a=Math.max(0,i-50);return (a?'…':'')+t.slice(a,a+160)+(a+160<t.length?'…':'');};
+    modal(`<h2>업무일지 검색 · ${esc(STORES[sid].name)}</h2><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="sq" class="in" style="flex:1;min-width:180px;font-size:16px" placeholder="예) 노쇼, 알러지, 단체, 사키" value="${esc(self._lastQ||'')}"><select id="sr" class="in" style="width:auto"><option value="12">최근 1년</option><option value="36">최근 3년</option><option value="all">전체 기간</option></select><button class="btn acc" id="sGo">검색</button></div>
+      <div class="muted" style="font-size:12px;margin:6px 2px 0">특이사항, 반찬, 입고상품, 근무자, 작성자 등 글자로 적힌 칸을 모두 찾아요. 띄어 쓴 단어는 모두 들어간 날만 보여요.</div><div id="sOut" style="margin-top:10px"></div><div class="row"><button class="btn" data-close>닫기</button></div>`,(m,close)=>{
+      const bx=$('.box',m);if(bx){bx.style.maxWidth='min(920px,96vw)';bx.style.width='100%';}const q=$('#sq',m),r=$('#sr',m),out=$('#sOut',m);if(self._lastR)r.value=self._lastR;setTimeout(()=>q.focus(),60);
+      const go=async()=>{const ws=q.value.trim().split(/\s+/).filter(Boolean);self._lastQ=q.value;self._lastR=r.value;if(!ws.length){out.innerHTML='';return;}
+        const from=r.value==='all'?'2015-01':addMonth(ymOf(today()),-(+r.value-1));const key=sid+'|'+from;self._sc=self._sc||{};
+        if(!self._sc[key]){out.innerHTML='<div class="muted">기록을 불러오는 중… (처음 한 번은 몇 초 걸려요)</div>';try{self._sc[key]=await DB.getRange(`stores/${sid}/data`,'daily_'+from,'daily_9999');}catch(e){console.error(e);out.innerHTML=`<div class="note bad">불러오지 못했어요: ${esc(e.message||e)}</div>`;return;}}
+        const docs=self._sc[key];const hits=[];
+        for(const id of Object.keys(docs).sort().reverse()){if(!id.startsWith('daily_'))continue;const d=docs[id];const parts=fs.map(f=>[f,String(ftext(f,d)||'')]).filter(([,t])=>t);const all=parts.map(([,t])=>t).join('\n').toLowerCase();
+          if(!ws.every(w=>all.includes(w.toLowerCase())))continue;const hitP=parts.filter(([,t])=>ws.some(w=>t.toLowerCase().includes(w.toLowerCase())));hits.push({date:id.slice(6),hitP});}
+        out.innerHTML=`<div class="muted" style="margin-bottom:6px">${hits.length?`${hits.length}일 찾았어요${hits.length>300?' (최근 300일만 보여요)':''}`:'찾는 내용이 없어요.'}</div>`+hits.slice(0,300).map(h=>`<div class="srow" data-sd="${h.date}"><b>${fmtDate(h.date)}</b>${h.hitP.map(([f,t])=>`<div><span class="tag">${esc(f.l)}</span> ${mark(snip(t,ws.find(w=>t.toLowerCase().includes(w.toLowerCase()))||ws[0]),ws)}</div>`).join('')}</div>`).join('');
+        $$('[data-sd]',out).forEach(x=>x.onclick=()=>{close();S.date=x.dataset.sd;S.view='day';renderView();});};
+      $('#sGo',m).onclick=go;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go();}};r.onchange=()=>{if(q.value.trim())go();};if(q.value.trim())go();});},
+  // 다 보이는 칸은 '전체 보기'를 숨김
+  fitNotes(body){const open=document.documentElement.classList.contains('notes-open');$$('td.nt',body).forEach(td=>{const x=$('.nt-x',td),m=$('.more',td);if(x&&m)m.style.display=open||x.scrollHeight<=x.clientHeight+2?'none':'';});},
   bindNotes(body){$$('[data-note]',body).forEach(c=>c.onclick=()=>this.noteModal(c.dataset.note,c.dataset.nk||'notes'));},
   noteModal(date,key='notes',direct){const sid=this.sid;const L=key==='notes'?'특이사항':((allFields(sid).find(f=>f.k===key)||{}).l||key);const cur=()=>((this.docs||{})['daily_'+date]||{});const can=canDay(sid,date);
     const view=()=>{const d=cur();const close=modal(`<h2>${fmtDate(date)} ${L}</h2>${d._byName?`<div class="muted" style="margin-bottom:8px">작성자: ${esc((d.writers||[]).join(', ')||d._byName)}</div>`:''}<div style="white-space:pre-wrap;word-break:break-word;line-height:1.7;font-size:15px;min-height:80px">${d[key]?esc(d[key]):'<span class="muted">기록된 내용이 없습니다.</span>'}</div><div class="row">${can?'<button class="btn ghost" id="nEdit">수정</button>':''}<button class="btn" data-close>닫기</button></div>`,(m,cl)=>{const e=$('#nEdit',m);if(e)e.onclick=async()=>{if(!(await pickActor()))return;cl();edit();};});};
