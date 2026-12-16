@@ -1573,11 +1573,15 @@ const XL={
   parse(sid,sheets,ym,fileYm){const out={days:{},weeks:{}};const put=(date,o)=>{const c={};for(const k in o)if(o[k]!=null)c[k]=o[k];if(Object.keys(c).some(k=>k!=='writers'))out.days[date]={...(out.days[date]||{}),...c};};
     sheets.forEach((sh,si)=>{const g=sh.grid;if(!g||!g.length)return;const map=this.rowMap(g);const R=pre=>this.find(map,pre);const cell=(r,c)=>r<0||!g[r]?null:g[r][c];
       if(sid==='pida'){if(R('총매출')<0)return;const dr=g[2]||[];
-        for(let c=2;c<=14;c+=2){const dn=this.n(dr[c]);if(!dn||dn<1||dn>31)continue;if(si===0&&dn>20)continue;if(si>=3&&dn<8)continue;if(dn>daysIn(ym))continue;
+        const wantM=+(fileYm&&fileYm!==ym?fileYm:ym).slice(5,7);
+        for(let c=2;c<=14;c+=2){let dn=this.n(dr[c]);
+          if(dr[c] instanceof Date){const dd=this.date(dr[c],ym);if(+dd.slice(5,7)!==wantM)continue;dn=+dd.slice(8,10);}
+          else if(dn==null&&dr[c]!=null){const tm=String(dr[c]).match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);if(tm){if(+tm[1]!==wantM)continue;dn=+tm[2];}}
+          if(!dn||dn<1||dn>31)continue;if(si===0&&dn>20)continue;if(si>=3&&dn<8)continue;if(dn>daysIn(ym))continue;
           put(`${ym}-${pad(dn)}`,{total:this.n(cell(R('총매출'),c)),cash:this.n(cell(R('현금'),c)),svc:this.n(cell(R('서비스'),c)),disc:this.n(cell(R('할인'),c)),
             resvT:this.n(cell(R('예약'),c)),resvG:this.n(cell(R('예약'),c+1)),walkT:this.n(cell(R('워크인'),c)),walkG:this.n(cell(R('워크인'),c+1)),
             notes:this.t(cell(R('고객서비스'),c)),banchan:this.t(cell(R('반찬'),c)),inbound:this.t(cell(R('업체별입고'),c)),
-            helpers:this.pm(cell(R('주방보조'),c),true),hourly:this.pm(cell(R('시급직'),c),true),staff:this.people(cell(R('금일근무'),c)),half:this.pm(cell(R('금일반근무'),c),false),writers:this.people(cell(R('작성자'),c))});}}
+            helpers:this.pm(cell(R('주방보조'),c),true),hourly:this.pm(cell(R('시급직'),c),true),staff:this.people(cell(R('금일근무'),c)),half:this.pm(cell(R('금일반근'),c),false),writers:this.people(cell(R('작성자'),c))});}}
       else if(sid==='bojagi'){if(R('키오스크매출')<0)return;const dr=g[4]||[];const vs=vendorsOf(sid);const r0=R('계산서매입'),r1=R('카드매입');
         for(let c=2;c<=8;c++){let date=this.date(dr[c],ym);if(date&&fileYm&&fileYm!==ym&&ymOf(date)!==ym)date=this.shiftM(date,fileYm,ym);if(!date||ymOf(date)!==ym)continue;
           const o={kiosk:this.n(cell(R('키오스크매출'),c)),posCard:this.n(cell(R('포스매출'),c)),posCash:this.n(cell(R('포스(현금)'),c)),delivery:this.n(cell(R('배달'),c)),svc:this.n(cell(R('서비스'),c)),disc:this.n(cell(R('할인'),c)),
