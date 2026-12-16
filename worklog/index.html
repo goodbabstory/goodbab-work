@@ -419,6 +419,11 @@ html.embed #subTabs{margin:2px auto 8px}
 .xf-head b{min-width:0;max-width:100%}
 .xf-head select,.xf-head input{padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:14px}
 .xf-out .card{box-shadow:none;border:1px solid var(--line);margin:0}
+table.cv{border-collapse:collapse;margin:0 auto;font-size:14px;min-width:560px}
+table.cv th,table.cv td{border-bottom:1px dashed var(--line);padding:8px 10px;text-align:center;white-space:nowrap}
+table.cv thead th{border-bottom:1px solid var(--line);font-weight:700}
+table.cv tbody th{text-align:left;font-weight:600;color:var(--sub)}
+td.cv-ok{color:#16a34a;font-weight:800}td.cv-no{color:#c7ccd6}td.cv-part{color:#c2410c;font-size:12px;font-weight:700}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="../config.js"></script>
@@ -506,6 +511,7 @@ const DB={mode:'demo',cache:{},me:null,_sess:{},_authCb:null,actor:null,
   logout(){this.endSession();return this.impl.logout();},
   changePw(o,n){return this.impl.changePw(o,n);},
   watch(path,cb){return this.impl.watch(path,d=>{this.cache[path]=d;cb(clone(d));});},
+  async countRange(coll,a,b){return this.impl.countRange(coll,a,b);},
   watchRange(coll,a,b,cb){return this.impl.watchRange(coll,a,b,m=>{for(const id in m)this.cache[coll+'/'+id]=m[id];cb(clone(m));});},
   watchColl(coll,cb){return this.impl.watchColl(coll,cb);},
   async get(path){const d=await this.impl.get(path);this.cache[path]=d;return d;},
@@ -565,6 +571,7 @@ const MEM={docs:{},ls:[],authCb:null,
   watch(path,cb){return this.sub(()=>cb(clone(this.docs[path])||null));},
   range(coll,a,b){const m={};for(const k in this.docs){if(!k.startsWith(coll+'/'))continue;const id=k.slice(coll.length+1);if(id.includes('/'))continue;if(id>=a&&id<=b)m[id]=clone(this.docs[k]);}return m;},
   watchRange(coll,a,b,cb){return this.sub(()=>cb(this.range(coll,a,b)));},
+  async countRange(coll,a,b){return Object.keys(this.range(coll,a,b)).length;},
   watchColl(coll,cb){return this.sub(()=>cb(this.range(coll,'','￿')));},
   async get(path){return clone(this.docs[path])||null;},
   async getRange(coll,a,b){return this.range(coll,a,b);},
@@ -627,6 +634,7 @@ const FB={app:null,auth:null,fs:null,cfg:null,
   watch(path,cb){return this.fs.doc(path).onSnapshot(s=>cb(this.data(s)),e=>this.err(e));},
   q(coll,a,b){const id=firebase.firestore.FieldPath.documentId();return this.fs.collection(coll).where(id,'>=',a).where(id,'<=',b);},
   toMap(qs){const m={};qs.forEach(d=>m[d.id]=d.data({serverTimestamps:'estimate'}));return m;},
+  async countRange(coll,a,b){const sn=await this.q(coll,a,b).count().get();return sn.data().count;},
   watchRange(coll,a,b,cb){return this.q(coll,a,b).onSnapshot(qs=>cb(this.toMap(qs)),e=>this.err(e));},
   watchColl(coll,cb){return this.fs.collection(coll).onSnapshot(qs=>cb(this.toMap(qs)),e=>this.err(e));},
   async get(path){return this.data(await this.fs.doc(path).get());},
@@ -1677,18 +1685,38 @@ const Importer={
       $('[data-k=t]',box).onchange=()=>{sel();go();};$('[data-k=s]',box).onchange=go;$('[data-k=m]',box).onchange=go;
       await go();}
     this.allBtn(b);},
+  // ── 넣은 달 확인: 사업장마다 연도 × 월 표, 업무일지가 있는 달에 ✓ ──
+  async coverage(b,sid){const box=$('#xCov',b);if(!box)return;sid=sid||this.covSid||(STORE_IDS.includes(S.store)?S.store:STORE_IDS[0]);this.covSid=sid;
+    const head=`<div class="row" style="justify-content:space-between;align-items:center;margin:0 0 10px;flex-wrap:wrap;gap:8px"><h3 style="margin:0">업무일지 넣은 달 확인</h3><div class="seg">${STORE_IDS.map(x=>`<button data-cs="${x}" class="${x===sid?'on':''}">${STORES[x].name}</button>`).join('')}</div></div>`;
+    box.innerHTML=head+'<div class="muted">확인 중…</div>';const bind=()=>$$('[data-cs]',box).forEach(x=>x.onclick=()=>this.coverage(b,x.dataset.cs));bind();
+    const coll=`stores/${sid}/data`,cnt=(a,z)=>DB.countRange(coll,'daily_'+a,'daily_'+z+'\uf8ff');const nowY=+today().slice(0,4),nowYm=ymOf(today());
+    try{const years=[];for(let y=2015;y<=nowY;y++)years.push(y);
+      const yc=await Promise.all(years.map(y=>cnt(`${y}-01`,`${y}-12`)));const ys=years.filter((y,i)=>yc[i]>0);
+      if(this.covSid!==sid)return;
+      if(!ys.length){box.innerHTML=head+'<div class="muted">아직 넣은 업무일지가 없어요.</div>';bind();return;}
+      const from=ys[0],rows=[];for(let y=from;y<=nowY;y++)rows.push(y);
+      const mc={};await Promise.all(rows.flatMap(y=>yc[years.indexOf(y)]>0?Array.from({length:12},(_,i)=>{const ym=`${y}-${pad(i+1)}`;return cnt(ym,ym).then(n=>{mc[ym]=n;});}):[]));
+      if(this.covSid!==sid)return;
+      const cellOf=ym=>{if(ym>nowYm)return '<td></td>';const n=mc[ym]||0,full=daysIn(ym);if(!n)return '<td class="cv-no">–</td>';
+        return n>=full-3?`<td class="cv-ok" title="${n}일 들어 있음">✓</td>`:`<td class="cv-part" title="${n}일만 들어 있음 (한 달 ${full}일)">${n}일</td>`;};
+      box.innerHTML=head+`<div class="tw"><table class="cv"><thead><tr><th>연도</th>${Array.from({length:12},(_,i)=>`<th>${i+1}월</th>`).join('')}</tr></thead><tbody>${rows.reverse().map(y=>`<tr><th>${y}</th>${Array.from({length:12},(_,i)=>cellOf(`${y}-${pad(i+1)}`)).join('')}</tr>`).join('')}</tbody></table></div>
+        <p class="muted" style="font-size:12px;margin:8px 2px 0">✓ 들어 있음 · <span style="color:#c2410c">숫자</span> 그 달에 며칠만 들어 있음 · – 없음. 파일을 넣고 등록하면 바로 다시 표시돼요.</p>`;bind();
+    }catch(e){console.error(e);box.innerHTML=head+`<div class="note bad">확인하지 못했어요: ${esc(e.message||e)}</div>`;bind();}},
   allBtn(b){const all=$('#xAll',b);const btns=$$('#xAuto .xf-out #xDo',b).filter(x=>!x.disabled);all.hidden=btns.length<2;all.textContent=`모두 등록 (${btns.length}개 파일)`;
-    all.onclick=async()=>{all.disabled=true;try{for(const x of $$('#xAuto .xf-out #xDo',b).filter(x=>!x.disabled)){all.textContent='등록 중… '+x.closest('.xfile').querySelector('b').textContent.replace('📄 ','');await x.onclick();}}finally{all.disabled=false;this.allBtn(b);}toast('모두 등록했습니다.');};},
+    all.onclick=async()=>{all.disabled=true;try{for(const x of $$('#xAuto .xf-out #xDo',b).filter(x=>!x.disabled)){all.textContent='등록 중… '+x.closest('.xfile').querySelector('b').textContent.replace('📄 ','');await x.onclick();}}finally{all.disabled=false;this.allBtn(b);}this.coverage(b);toast('모두 등록했습니다.');};
+    $$('#xAuto .xf-out #xDo',b).forEach(x=>{if(x._cov)return;x._cov=1;const f=x.onclick;x.onclick=async()=>{await f();if(!all.disabled)this.coverage(b);};});},
   render(b){const now=addMonth(ymOf(today()),-1);const T=this.TYPES;
     b.innerHTML=`<div class="card xdrop" id="xDrop"><h3>엑셀 파일로 채우기</h3><p class="muted" style="margin:4px 0 12px">업무일지 · 현금출납장 · 주류재고 · 재고조사표 엑셀을 <b>여기에 끌어다 놓거나 눌러서 고르세요</b>. 여러 개를 한 번에 넣어도 됩니다. 파일 이름과 내용을 보고 <b>종류 · 사업장 · 월을 자동으로</b> 맞춥니다. 틀리게 잡혔으면 칸에서 바꾸면 됩니다.</p>
       <label class="btn acc" style="display:inline-flex;cursor:pointer">엑셀 파일 고르기<input type="file" id="xFiles" accept=".xlsx,.xls,.xlsm" multiple hidden></label></div>
       <div id="xAuto"></div><div class="row" style="justify-content:flex-end"><button class="btn acc" id="xAll" hidden></button></div>
+      <div class="card" id="xCov" style="margin-top:12px"></div>
       <details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">직접 골라서 등록 (예전 방식)</summary><p class="muted">기존에 쓰던 엑셀 파일을 올리면 웹 기록으로 자동 등록됩니다. 재고 엑셀은 품목과 단가까지 함께 등록되므로 품목을 따로 입력할 필요가 없습니다. 같은 자리에 이미 기록이 있으면 엑셀 내용으로 바뀌며, 바뀌기 전 내용은 변경이력에 남습니다.</p>
       <div class="grid"><div class="f"><label>엑셀 종류</label><select id="xT">${Object.entries(T).map(([k,v])=>`<option value="${k}">${v.l}</option>`).join('')}</select></div><div class="f"><label>사업장</label><select id="xS"></select></div><div class="f"><label>해당 월</label><input type="month" id="xM" value="${now}"></div><div class="f"><label>엑셀 파일 (.xlsx)</label><input type="file" id="xF" accept=".xlsx,.xls"></div></div>
       <div class="row" style="justify-content:flex-start"><button class="btn" id="xGo">내용 확인</button></div></details><div id="xOut"></div>`;
     const dz=$('#xDrop',b);$('#xFiles',b).onchange=e=>{this.addFiles(b,e.target.files);e.target.value='';};
     dz.ondragover=e=>{e.preventDefault();dz.classList.add('over');};dz.ondragleave=()=>dz.classList.remove('over');
     dz.ondrop=e=>{e.preventDefault();e.stopPropagation();dz.classList.remove('over');this.addFiles(b,e.dataTransfer.files);};
+    this.coverage(b);
     if(this.pending){const f=this.pending;this.pending=null;this.addFiles(b,f);}
     const fillS=()=>{$('#xS',b).innerHTML=T[$('#xT',b).value].stores.map(s=>`<option value="${s}">${STORES[s].name}</option>`).join('');};$('#xT',b).onchange=fillS;fillS();
     $('#xGo',b).onclick=async()=>{const btn=$('#xGo',b),f=$('#xF',b).files[0],type=$('#xT',b).value,sid=$('#xS',b).value,ym=$('#xM',b).value;const o=$('#xOut',b);if(!f)return toast('엑셀 파일을 먼저 선택해 주세요.');if(!ym)return toast('해당 월을 선택해 주세요.');
