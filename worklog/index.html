@@ -412,13 +412,20 @@ html.embed #subTabs{margin:2px auto 8px}
 @media(max-width:520px){html.embed #app{padding:0 8px 96px}html.embed .daywrap .card,html.embed .card{padding:12px}}
 #gearBtn[hidden]{display:none}
 #gearBtn.on{background:var(--ink);color:#fff}
+.xdrop{border:2px dashed #c9d3e6;text-align:center}
+.xdrop.over{border-color:var(--acc);background:#eef4ff}
+.xfile{margin-top:10px}
+.xf-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
+.xf-head b{min-width:0;max-width:100%}
+.xf-head select,.xf-head input{padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:14px}
+.xf-out .card{box-shadow:none;border:1px solid var(--line);margin:0}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="firebase-config.js"></script>
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='43';
+const APP_VER='44';
 // 꽃밥워크 안에 들어가 있을 때 (같은 주소라 로그인도 함께 돼요)
 const EMBED=/[?&]embed=1/.test(location.search)||window.self!==window.top;
 if(EMBED)document.documentElement.classList.add('embed'); // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
@@ -724,7 +731,12 @@ function renderMain(){clearAll();
   root().innerHTML=`<header class="top"><div class="topbar"><div class="brand"><img src="${LOGO}" alt=""><h1>꽃밥이야기<small id="stSub"></small></h1></div><nav class="tabs" id="storeTabs"></nav>
     <div class="who"><b>${esc(dn(DB.me))}</b><span class="ver" id="verTag" title="앱 버전">v${APP_VER}</span>${DB.isShared()?'<button class="ibtn" id="actBtn" style="font-size:12px;padding:5px 9px"></button>':''}<button class="ibtn rnd" id="gearBtn" aria-label="설정" title="변경이력 · 관리자 설정" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button class="ibtn rnd" id="menuBtn" aria-label="메뉴">☰</button></div></div></header><div id="subTabs" class="subtabs"></div><main id="view"></main><div id="floats"></div>`;
   loadActor();const ab0=$('#actBtn');if(ab0){const lab=()=>ab0.textContent=DB.actor?'작성자: '+DB.actor:'작성자 선택';lab();ab0.onclick=async()=>{await Saver.flush();await pickActor(true);lab();};window._actLab=lab;}
-  $('#gearBtn').onclick=()=>modal(`<h2>설정</h2><div style="display:grid;gap:8px">${canSeeHist()?'<button class="btn ghost" data-g="_hist">변경이력 · 복구</button>':''}${DB.me.role==='admin'?'<button class="btn ghost" data-g="_admin">관리자 설정</button>':''}</div><div class="row"><button class="btn ghost" data-close>닫기</button></div>`,(m,close)=>{$$('[data-g]',m).forEach(b=>b.onclick=async()=>{close();await leaveEdit();S.store=b.dataset.g;S.cat=null;S.stockView='entry';renderTabs();renderView();});});
+  $('#gearBtn').onclick=()=>modal(`<h2>설정</h2><div style="display:grid;gap:8px">${DB.me.role==='admin'?'<button class="btn acc" data-g="_import">📄 엑셀 파일로 채우기</button>':''}${canSeeHist()?'<button class="btn ghost" data-g="_hist">변경이력 · 복구</button>':''}${DB.me.role==='admin'?'<button class="btn ghost" data-g="_admin">관리자 설정</button>':''}</div><div class="row"><button class="btn ghost" data-close>닫기</button></div>`,(m,close)=>{$$('[data-g]',m).forEach(b=>b.onclick=async()=>{close();await leaveEdit();if(b.dataset.g==='_import'){S.store='_admin';S.admTab='import';S.cat=null;renderTabs();renderView();return;}S.store=b.dataset.g;S.cat=null;S.stockView='entry';renderTabs();renderView();});});
+  if(!window._xDropOn){window._xDropOn=1;
+    const isX=e=>e.dataTransfer&&[...(e.dataTransfer.items||[])].some(i=>i.kind==='file');
+    document.addEventListener('dragover',e=>{if(DB.me&&DB.me.role==='admin'&&isX(e))e.preventDefault();});
+    document.addEventListener('drop',e=>{if(!(DB.me&&DB.me.role==='admin'))return;const fs=[...(e.dataTransfer.files||[])].filter(f=>/\.xls[xm]?$/i.test(f.name));if(!fs.length)return;e.preventDefault();
+      leaveEdit().then(()=>{Importer.pending=fs;S.store='_admin';S.admTab='import';S.cat=null;renderTabs();renderView();});});}
   $('#menuBtn').onclick=()=>modal(`<h2>${esc(dn(DB.me))}</h2><div style="display:grid;gap:8px"><button class="btn ghost" id="mPw">비밀번호 변경</button><button class="btn ghost" id="mInst">휴대폰에 앱으로 설치하는 방법</button><button class="btn ghost" id="mUpd">최신 버전으로 새로고침 (지금 v${APP_VER})</button><button class="btn bad" id="mOut">로그아웃</button></div><div class="row"><button class="btn ghost" data-close>닫기</button></div>`,(m,close)=>{
     $('#mPw',m).onclick=()=>{close();pwForm(false);};$('#mOut',m).onclick=()=>{close();DB.logout();};
     $('#mUpd',m).onclick=async()=>{await Saver.flush(true);toast('최신 버전을 확인하는 중입니다…');try{if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));}if(navigator.serviceWorker){const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.update().catch(()=>{})));}}catch(e){}location.reload();};
@@ -1593,10 +1605,50 @@ const XL={
 };
 const Importer={
   TYPES:{log:{l:'업무일지',stores:STORE_IDS},liquor:{l:'주류재고',stores:['pida']},inv:{l:'재고조사표',stores:['pida','bojagi','market']},chae:{l:'채개장 재고표 (1년치 전체 시트)',stores:['bojagi']},cash:{l:'현금출납장',stores:STORE_IDS}},
+  // ── 파일만 넣으면: 종류·사업장·월을 파일 이름과 내용에서 알아내요 ──
+  detect(name,sheets){const T=this.TYPES;const nm=String(name||'').normalize('NFC');
+    const head=sheets.slice(0,4).map(sh=>sh.name+' '+(sh.grid||[]).slice(0,8).map(r=>(r||[]).filter(v=>v!=null&&typeof v!=='object').join(' ')).join(' ')).join(' ');
+    const names=sheets.map(sh=>sh.name).join(' ');
+    const kind=t=>/업무\s*일지/.test(t)?'log':/주류/.test(t)?'liquor':/채개장/.test(t)?'chae':/재고\s*조사|재고표/.test(t)?'inv':/현금|출납/.test(t)?'cash':null;
+    let type=kind(nm)||(/현금출납장/.test(names)?'cash':/막걸리|수제맥주|증류주/.test(names)?'liquor':kind(head));
+    const okS=type?T[type].stores:STORE_IDS;
+    const findS=t=>okS.find(x=>t.includes(STORES[x].name))||okS.find(x=>STORES[x].sub&&t.includes(STORES[x].sub.replace('식당','').replace('마켓','')))||null;
+    let sid=okS.length===1?okS[0]:(findS(nm)||findS(head)||(okS.includes(S.store)?S.store:null));
+    const ymRe=t=>{let m=t.match(/(20\d\d)\s*년\D{0,3}(\d{1,2})\s*월/)||t.match(/(20\d\d)[-._\/](\d{1,2})(?!\d)/);return m&&+m[2]>=1&&+m[2]<=12?`${m[1]}-${pad(+m[2])}`:null;};
+    let ym=ymRe(nm)||ymRe(head);
+    if(!ym){const cnt={};sheets.slice(0,3).forEach(sh=>(sh.grid||[]).slice(0,60).forEach(r=>(r||[]).forEach(v=>{if(v instanceof Date&&!isNaN(v)){const k=`${v.getFullYear()}-${pad(v.getMonth()+1)}`;cnt[k]=(cnt[k]||0)+1;}})));ym=Object.keys(cnt).sort((a,b2)=>cnt[b2]-cnt[a])[0]||null;}
+    if(!ym){const mm=nm.match(/(\d{1,2})\s*월/);if(mm)ym=`${today().slice(0,4)}-${pad(+mm[1])}`;}
+    return {type,sid,ym:ym||addMonth(ymOf(today()),-1)};},
+  async run(o,type,sid,ym,sheets){if(type==='log')this.log(o,sid,ym,sheets);else await this.ledger(o,type,sid,ym,sheets);},
+  async addFiles(b,files){const T=this.TYPES;const list=$('#xAuto',b);const all=$('#xAll',b);files=[...files].filter(f=>/\.xls[xm]?$/i.test(f.name));if(!files.length)return toast('엑셀 파일(.xlsx)을 넣어 주세요.');
+    for(const f of files){const box=document.createElement('div');box.className='card xfile';box.innerHTML=`<div class="muted">${esc(f.name)} 읽는 중…</div>`;list.appendChild(box);
+      let sheets;try{sheets=await XL.read(f);}catch(e){console.error(e);box.innerHTML=`<div class="note bad">${esc(f.name)}: 파일을 읽지 못했습니다 (${esc(e.message||e)})</div>`;continue;}
+      const d=this.detect(f.name,sheets);
+      const sel=()=>{const ty=$('[data-k=t]',box).value;const ss=T[ty].stores;const cur=$('[data-k=s]',box).value;$('[data-k=s]',box).innerHTML=ss.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${STORES[x].name}</option>`).join('');};
+      box.innerHTML=`<div class="xf-head"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📄 ${esc(f.name)}</b><span style="flex:1"></span>
+        <select data-k="t">${Object.entries(T).map(([k,v])=>`<option value="${k}" ${k===d.type?'selected':''}>${v.l.replace(/ \(.*\)/,'')}</option>`).join('')}${d.type?'':'<option value="" selected>종류 선택</option>'}</select>
+        <select data-k="s"><option value="${d.sid||''}">${d.sid?STORES[d.sid].name:'사업장 선택'}</option></select>
+        <input type="month" data-k="m" value="${d.ym}"></div><div class="xf-out"></div>`;
+      if(d.type)sel();
+      const out=$('.xf-out',box);const go=async()=>{const ty=$('[data-k=t]',box).value,sd=$('[data-k=s]',box).value,ym=$('[data-k=m]',box).value;
+        if(!ty||!sd||!ym){out.innerHTML='<div class="note bad">종류·사업장·월을 골라 주세요.</div>';return;}
+        out.innerHTML='<div class="muted">내용 확인 중…</div>';try{await this.run(out,ty,sd,ym,sheets);}catch(e){console.error(e);out.innerHTML=`<div class="note bad">내용을 해석하지 못했습니다: ${esc(e.message||e)}</div>`;}this.allBtn(b);};
+      $('[data-k=t]',box).onchange=()=>{sel();go();};$('[data-k=s]',box).onchange=go;$('[data-k=m]',box).onchange=go;
+      await go();}
+    this.allBtn(b);},
+  allBtn(b){const all=$('#xAll',b);const btns=$$('#xAuto .xf-out #xDo',b).filter(x=>!x.disabled);all.hidden=btns.length<2;all.textContent=`모두 등록 (${btns.length}개 파일)`;
+    all.onclick=async()=>{all.disabled=true;try{for(const x of $$('#xAuto .xf-out #xDo',b).filter(x=>!x.disabled)){all.textContent='등록 중… '+x.closest('.xfile').querySelector('b').textContent.replace('📄 ','');await x.onclick();}}finally{all.disabled=false;this.allBtn(b);}toast('모두 등록했습니다.');};},
   render(b){const now=addMonth(ymOf(today()),-1);const T=this.TYPES;
-    b.innerHTML=`<div class="card"><h3>엑셀 등록</h3><p class="muted">기존에 쓰던 엑셀 파일을 올리면 웹 기록으로 자동 등록됩니다. 재고 엑셀은 품목과 단가까지 함께 등록되므로 품목을 따로 입력할 필요가 없습니다. 같은 자리에 이미 기록이 있으면 엑셀 내용으로 바뀌며, 바뀌기 전 내용은 변경이력에 남습니다.</p>
+    b.innerHTML=`<div class="card xdrop" id="xDrop"><h3>엑셀 파일로 채우기</h3><p class="muted" style="margin:4px 0 12px">업무일지 · 현금출납장 · 주류재고 · 재고조사표 엑셀을 <b>여기에 끌어다 놓거나 눌러서 고르세요</b>. 여러 개를 한 번에 넣어도 됩니다. 파일 이름과 내용을 보고 <b>종류 · 사업장 · 월을 자동으로</b> 맞춥니다. 틀리게 잡혔으면 칸에서 바꾸면 됩니다.</p>
+      <label class="btn acc" style="display:inline-flex;cursor:pointer">엑셀 파일 고르기<input type="file" id="xFiles" accept=".xlsx,.xls,.xlsm" multiple hidden></label></div>
+      <div id="xAuto"></div><div class="row" style="justify-content:flex-end"><button class="btn acc" id="xAll" hidden></button></div>
+      <details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">직접 골라서 등록 (예전 방식)</summary><p class="muted">기존에 쓰던 엑셀 파일을 올리면 웹 기록으로 자동 등록됩니다. 재고 엑셀은 품목과 단가까지 함께 등록되므로 품목을 따로 입력할 필요가 없습니다. 같은 자리에 이미 기록이 있으면 엑셀 내용으로 바뀌며, 바뀌기 전 내용은 변경이력에 남습니다.</p>
       <div class="grid"><div class="f"><label>엑셀 종류</label><select id="xT">${Object.entries(T).map(([k,v])=>`<option value="${k}">${v.l}</option>`).join('')}</select></div><div class="f"><label>사업장</label><select id="xS"></select></div><div class="f"><label>해당 월</label><input type="month" id="xM" value="${now}"></div><div class="f"><label>엑셀 파일 (.xlsx)</label><input type="file" id="xF" accept=".xlsx,.xls"></div></div>
-      <div class="row" style="justify-content:flex-start"><button class="btn" id="xGo">내용 확인</button></div></div><div id="xOut"></div>`;
+      <div class="row" style="justify-content:flex-start"><button class="btn" id="xGo">내용 확인</button></div></details><div id="xOut"></div>`;
+    const dz=$('#xDrop',b);$('#xFiles',b).onchange=e=>{this.addFiles(b,e.target.files);e.target.value='';};
+    dz.ondragover=e=>{e.preventDefault();dz.classList.add('over');};dz.ondragleave=()=>dz.classList.remove('over');
+    dz.ondrop=e=>{e.preventDefault();e.stopPropagation();dz.classList.remove('over');this.addFiles(b,e.dataTransfer.files);};
+    if(this.pending){const f=this.pending;this.pending=null;this.addFiles(b,f);}
     const fillS=()=>{$('#xS',b).innerHTML=T[$('#xT',b).value].stores.map(s=>`<option value="${s}">${STORES[s].name}</option>`).join('');};$('#xT',b).onchange=fillS;fillS();
     $('#xGo',b).onclick=async()=>{const btn=$('#xGo',b),f=$('#xF',b).files[0],type=$('#xT',b).value,sid=$('#xS',b).value,ym=$('#xM',b).value;const o=$('#xOut',b);if(!f)return toast('엑셀 파일을 먼저 선택해 주세요.');if(!ym)return toast('해당 월을 선택해 주세요.');
       if(btn.disabled)return;btn.disabled=true;btn.textContent='읽는 중…';o.innerHTML=`<div class="card muted">${esc(f.name)} 파일을 읽는 중입니다. 큰 파일은 10초쯤 걸릴 수 있습니다.</div>`;
