@@ -634,7 +634,14 @@ const FB={app:null,auth:null,fs:null,cfg:null,
   watch(path,cb){return this.fs.doc(path).onSnapshot(s=>cb(this.data(s)),e=>this.err(e));},
   q(coll,a,b){const id=firebase.firestore.FieldPath.documentId();return this.fs.collection(coll).where(id,'>=',a).where(id,'<=',b);},
   toMap(qs){const m={};qs.forEach(d=>m[d.id]=d.data({serverTimestamps:'estimate'}));return m;},
-  async countRange(coll,a,b){const sn=await this.q(coll,a,b).count().get();return sn.data().count;},
+  async countRange(coll,a,b){const q=this.q(coll,a,b);if(typeof q.count==='function'){const sn=await q.count().get();return sn.data().count;}
+    const tok=await this.auth.currentUser.getIdToken();const parts=coll.split('/');const col=parts.pop();
+    const parent=`projects/${this.cfg.projectId}/databases/(default)/documents${parts.length?'/'+parts.join('/'):''}`;const ref=id=>({referenceValue:`${parent}/${col}/${id}`});
+    const f=(op,v)=>({fieldFilter:{field:{fieldPath:'__name__'},op,value:ref(v)}});
+    const body={structuredAggregationQuery:{structuredQuery:{from:[{collectionId:col}],where:{compositeFilter:{op:'AND',filters:[f('GREATER_THAN_OR_EQUAL',a),f('LESS_THAN_OR_EQUAL',b)]}}},aggregations:[{alias:'n',count:{}}]}};
+    const r=await fetch(`https://firestore.googleapis.com/v1/${parent}:runAggregationQuery`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:JSON.stringify(body)});
+    const j=await r.json();if(!r.ok)throw new Error((j[0]||j).error?((j[0]||j).error.message):'HTTP '+r.status);
+    const x=(Array.isArray(j)?j:[j]).find(e=>e.result);return x?+((x.result.aggregateFields.n||{}).integerValue||0):0;},
   watchRange(coll,a,b,cb){return this.q(coll,a,b).onSnapshot(qs=>cb(this.toMap(qs)),e=>this.err(e));},
   watchColl(coll,cb){return this.fs.collection(coll).onSnapshot(qs=>cb(this.toMap(qs)),e=>this.err(e));},
   async get(path){return this.data(await this.fs.doc(path).get());},
@@ -1689,7 +1696,8 @@ const Importer={
   async coverage(b,sid){const box=$('#xCov',b);if(!box)return;sid=sid||this.covSid||(STORE_IDS.includes(S.store)?S.store:STORE_IDS[0]);this.covSid=sid;
     const head=`<div class="row" style="justify-content:space-between;align-items:center;margin:0 0 10px;flex-wrap:wrap;gap:8px"><h3 style="margin:0">업무일지 넣은 달 확인</h3><div class="seg">${STORE_IDS.map(x=>`<button data-cs="${x}" class="${x===sid?'on':''}">${STORES[x].name}</button>`).join('')}</div></div>`;
     box.innerHTML=head+'<div class="muted">확인 중…</div>';const bind=()=>$$('[data-cs]',box).forEach(x=>x.onclick=()=>this.coverage(b,x.dataset.cs));bind();
-    const coll=`stores/${sid}/data`,cnt=(a,z)=>DB.countRange(coll,'daily_'+a,'daily_'+z+'\uf8ff');const nowY=+today().slice(0,4),nowYm=ymOf(today());
+    const coll=`stores/${sid}/data`;let act=0;const wait=[];const slot=()=>act<6?(act++,Promise.resolve()):new Promise(r=>wait.push(r));const done=()=>{const n=wait.shift();if(n)n();else act--;};
+    const cnt=async(a,z)=>{await slot();try{return await DB.countRange(coll,'daily_'+a,'daily_'+z+'-99');}finally{done();}};const nowY=+today().slice(0,4),nowYm=ymOf(today());
     try{const years=[];for(let y=2015;y<=nowY;y++)years.push(y);
       const yc=await Promise.all(years.map(y=>cnt(`${y}-01`,`${y}-12`)));const ys=years.filter((y,i)=>yc[i]>0);
       if(this.covSid!==sid)return;
