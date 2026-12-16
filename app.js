@@ -669,7 +669,7 @@ const wlAllowed = () => ME && MODE === "fb" && !isGuest();
 function wlMake() {
   if (wlHost || !wlAllowed()) return;
   wlHost = document.createElement("div"); wlHost.id = "wl-host";
-  wlHost.innerHTML = `<iframe src="${esc(CFG.worklogUrl || "worklog/")}?embed=1" title="업무일지" allow="clipboard-write"></iframe>`;
+  wlHost.innerHTML = `<iframe src="${esc(CFG.worklogUrl || "worklog/")}?embed=1&v=${esc(CFG.version)}" title="업무일지" allow="clipboard-write"></iframe>`;
   document.body.insertBefore(wlHost, $("#modal-root"));
   syncWorklog();
 }

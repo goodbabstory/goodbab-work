@@ -398,7 +398,7 @@ html[data-theme=mono] table.t td.ed input.cell,html[data-theme=mono] table.t tex
 @media(max-width:520px){.topbar{gap:8px;padding:10px 12px}.who{gap:5px}.who b{font-weight:600;color:var(--sub);font-size:12.5px}.brand h1 small{font-weight:500}}
 /* 꽃밥워크 안에서: 로고·로그아웃 숨기고 여백 줄이기 */
 html.embed header.top .brand{display:none}
-html.embed #mOut,html.embed #mInst{display:none}
+html.embed #mOut,html.embed #mInst,html.embed #mUpd{display:none}
 /* 한 줄 머리: 사업장 탭(옆으로 밀기) + 메뉴 버튼만 */
 html.embed #app{padding:0 12px 96px}
 html.embed header.top{padding:8px 0 6px}
@@ -421,11 +421,13 @@ html.embed #subTabs{margin:2px auto 8px}
 .xf-out .card{box-shadow:none;border:1px solid var(--line);margin:0}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
+<script src="../config.js"></script>
 <script src="firebase-config.js"></script>
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='45';
+// 버전은 꽃밥워크와 하나로 (꽃밥워크 이름 옆 숫자)
+const APP_VER=(self.WORK_CONFIG&&self.WORK_CONFIG.version)||'45';
 // 꽃밥워크 안에 들어가 있을 때 (같은 주소라 로그인도 함께 돼요)
 const EMBED=/[?&]embed=1/.test(location.search)||window.self!==window.top;
 if(EMBED)document.documentElement.classList.add('embed'); // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
@@ -1623,9 +1625,14 @@ const Importer={
       if((m=t.match(/(?<!\d)(\d\d)(\d\d)(?!\d)/)))return ok('20'+m[1],m[2]);  // 2611, 2009
       if((m=t.match(/(?<!\d)(\d\d)\s*년\D{0,3}(\d{1,2})\s*월/)||t.match(/(?<!\d)(\d\d)[-._](\d{1,2})(?!\d)/)))return ok('20'+m[1],m[2]);
       return null;};
-    const fromName=ymName(stem);const inFile=ymRe(head);
+    // 파일 안의 달: 제목 글자, 없으면 날짜 칸에서 가장 많은 달
+    const dateYm=()=>{const cnt={};sheets.slice(0,3).forEach(sh=>(sh.grid||[]).slice(0,60).forEach(r=>(r||[]).forEach(v=>{if(v instanceof Date&&!isNaN(v)){const k=XL.date(v).slice(0,7);cnt[k]=(cnt[k]||0)+1;}})));return Object.keys(cnt).sort((a,b2)=>cnt[b2]-cnt[a])[0]||null;};
+    const fromName=ymName(stem);const inFile=ymRe(head)||dateYm();
     let ym=fromName||inFile;
-    if(!ym){const cnt={};sheets.slice(0,3).forEach(sh=>(sh.grid||[]).slice(0,60).forEach(r=>(r||[]).forEach(v=>{if(v instanceof Date&&!isNaN(v)){const k=`${v.getFullYear()}-${pad(v.getMonth()+1)}`;cnt[k]=(cnt[k]||0)+1;}})));ym=Object.keys(cnt).sort((a,b2)=>cnt[b2]-cnt[a])[0]||null;}
+    // 업무일지는 제목의 사업장 이름이 틀린 경우가 있어서, 사업장마다 실제로 읽어 보고 가장 많이 읽히는 양식으로
+    if(type==='log'&&ym){const fy=fromName&&inFile&&inFile!==fromName?inFile:null;let best=null,bn=0;
+      for(const x of okS){let n=0;try{n=Object.keys(XL.parse(x,sheets,ym,fy).days).length;}catch(e){}if(n>bn||(n===bn&&n>0&&x===sid)){best=x;bn=n;}}
+      if(best)sid=best;}
     if(!ym){const mm=nm.match(/(\d{1,2})\s*월/);if(mm)ym=`${today().slice(0,4)}-${pad(+mm[1])}`;}
     return {type,sid,ym:ym||addMonth(ymOf(today()),-1),fromName:!!fromName,inFile:fromName&&inFile&&inFile!==fromName?inFile:null};},
   async run(o,type,sid,ym,sheets,fileYm){if(type==='log')this.log(o,sid,ym,sheets,fileYm);else await this.ledger(o,type,sid,ym,sheets);},
