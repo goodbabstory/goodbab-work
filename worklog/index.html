@@ -425,7 +425,7 @@ html.embed #subTabs{margin:2px auto 8px}
 <script>// 테마는 모노로 고정
 document.documentElement.dataset.theme='mono';try{localStorage.removeItem('fr_theme');}catch(e){}
 const isPhone=()=>Math.min(innerWidth,(window.screen&&screen.width)||innerWidth)<=700; // 넓은 표가 그려지는 순간 innerWidth가 잠깐 커지는 기기가 있어 화면 크기도 함께 본다
-const APP_VER='44';
+const APP_VER='45';
 // 꽃밥워크 안에 들어가 있을 때 (같은 주소라 로그인도 함께 돼요)
 const EMBED=/[?&]embed=1/.test(location.search)||window.self!==window.top;
 if(EMBED)document.documentElement.classList.add('embed'); // 빌드할 때 sw.js의 캐시 번호와 같은 숫자로 채워짐
@@ -1567,7 +1567,8 @@ const XL={
   rowMap(g){const m={};g.forEach((r,i)=>{const k=this.norm(r&&r[0]);if(k&&!(k in m))m[k]=i;});return m;},
   find(map,pre){const k=Object.keys(map).find(k=>k.startsWith(pre));return k==null?-1:map[k];},
   // sheets: [{name, grid}] → {days:{date:{...}}, weeks:{}}
-  parse(sid,sheets,ym){const out={days:{},weeks:{}};const put=(date,o)=>{const c={};for(const k in o)if(o[k]!=null)c[k]=o[k];if(Object.keys(c).some(k=>k!=='writers'))out.days[date]={...(out.days[date]||{}),...c};};
+  shiftM(date,from,to){const mi=x=>{const[y,m]=x.split('-').map(Number);return y*12+m-1;};const[y,m,d]=date.split('-').map(Number);const t=y*12+m-1+mi(to)-mi(from);const nym=`${Math.floor(t/12)}-${pad(t%12+1)}`;return d>daysIn(nym)?null:`${nym}-${pad(d)}`;},
+  parse(sid,sheets,ym,fileYm){const out={days:{},weeks:{}};const put=(date,o)=>{const c={};for(const k in o)if(o[k]!=null)c[k]=o[k];if(Object.keys(c).some(k=>k!=='writers'))out.days[date]={...(out.days[date]||{}),...c};};
     sheets.forEach((sh,si)=>{const g=sh.grid;if(!g||!g.length)return;const map=this.rowMap(g);const R=pre=>this.find(map,pre);const cell=(r,c)=>r<0||!g[r]?null:g[r][c];
       if(sid==='pida'){if(R('총매출')<0)return;const dr=g[2]||[];
         for(let c=2;c<=14;c+=2){const dn=this.n(dr[c]);if(!dn||dn<1||dn>31)continue;if(si===0&&dn>20)continue;if(si>=3&&dn<8)continue;if(dn>daysIn(ym))continue;
@@ -1576,7 +1577,7 @@ const XL={
             notes:this.t(cell(R('고객서비스'),c)),banchan:this.t(cell(R('반찬'),c)),inbound:this.t(cell(R('업체별입고'),c)),
             helpers:this.pm(cell(R('주방보조'),c),true),hourly:this.pm(cell(R('시급직'),c),true),staff:this.people(cell(R('금일근무'),c)),half:this.pm(cell(R('금일반근무'),c),false),writers:this.people(cell(R('작성자'),c))});}}
       else if(sid==='bojagi'){if(R('키오스크매출')<0)return;const dr=g[4]||[];const vs=vendorsOf(sid);const r0=R('계산서매입'),r1=R('카드매입');
-        for(let c=2;c<=8;c++){const date=this.date(dr[c],ym);if(!date||ymOf(date)!==ym)continue;
+        for(let c=2;c<=8;c++){let date=this.date(dr[c],ym);if(date&&fileYm&&fileYm!==ym&&ymOf(date)!==ym)date=this.shiftM(date,fileYm,ym);if(!date||ymOf(date)!==ym)continue;
           const o={kiosk:this.n(cell(R('키오스크매출'),c)),posCard:this.n(cell(R('포스매출'),c)),posCash:this.n(cell(R('포스(현금)'),c)),delivery:this.n(cell(R('배달'),c)),svc:this.n(cell(R('서비스'),c)),disc:this.n(cell(R('할인'),c)),
             kioskG:this.n(cell(R('키오스크식사인원'),c)),posG:this.n(cell(R('포스식사인원'),c)),tasks:this.t(cell(R('일일업무'),c)),order:this.t(cell(R('발주'),c)),parcel:this.t(cell(R('택배입고'),c)),notes:this.t(cell(R('특이사항'),c)),clean:this.t(cell(R('청소진행'),c)),
             hourly:this.pm(cell(R('시급직근무시간'),c),true),staff:this.people(cell(R('금일근무'),c)),writers:this.people(cell(R('작성자'),c))};
@@ -1586,7 +1587,7 @@ const XL={
       else{if(R('총매출')<0)return;const dr=g[6]||[];const rn=R('특이사항');let first=null;
         const wrows=Object.keys(map).filter(k=>k.startsWith('근무시간')).map(k=>[map[k],(/[\(（](.+?)[\)）]/.exec(k)||[])[1]]).filter(x=>x[1]);
         const rc=R('시재확인'),rchk=R('점검항목');const secs=Object.keys(map).filter(k=>k.startsWith('점검항목')).map(k=>map[k]).sort((a,b)=>a-b);
-        for(let c=2;c<=8;c++){const date=this.date(dr[c],ym);if(!date||ymOf(date)!==ym)continue;first=first||date;
+        for(let c=2;c<=8;c++){let date=this.date(dr[c],ym);if(date&&fileYm&&fileYm!==ym&&ymOf(date)!==ym)date=this.shiftM(date,fileYm,ym);if(!date||ymOf(date)!==ym)continue;first=first||date;
           const o={total:this.n(cell(R('총매출'),c)),net:this.n(cell(R('순매출'),c)),card:this.n(cell(R('카드'),c)),cash:this.n(cell(R('현금'),c)),disc:this.n(cell(R('할인'),c)),point:this.n(cell(R('포인트'),c)),credit:this.n(cell(R('외상'),c)),
             bankDep:this.n(cell(R('은행입금액'),c)),float:this.n(cell(R('시재현금'),c)),cashSales:this.n(cell(R('당일매출현금'),c)),balance:this.n(cell(R('현매장잔고'),c)),waste:this.n(cell(R('폐기'),c)),adj:this.n(cell(R('마감정산시가감액'),c)),notes:this.t(cell(rn,c)),writers:this.people(cell(R('작성자'),c))};
           const ws=wrows.map(([r,n])=>{const t=this.t(cell(r,c));return t&&!this.none(t)?{n,t:parseTimeRange(t)}:null;}).filter(Boolean);if(ws.length)o.workers=ws;
@@ -1615,11 +1616,19 @@ const Importer={
     const findS=t=>okS.find(x=>t.includes(STORES[x].name))||okS.find(x=>STORES[x].sub&&t.includes(STORES[x].sub.replace('식당','').replace('마켓','')))||null;
     let sid=okS.length===1?okS[0]:(findS(nm)||findS(head)||(okS.includes(S.store)?S.store:null));
     const ymRe=t=>{let m=t.match(/(20\d\d)\s*년\D{0,3}(\d{1,2})\s*월/)||t.match(/(20\d\d)[-._\/](\d{1,2})(?!\d)/);return m&&+m[2]>=1&&+m[2]<=12?`${m[1]}-${pad(+m[2])}`:null;};
-    let ym=ymRe(nm)||ymRe(head);
+    const stem=nm.replace(/\.[^.]+$/,'');
+    const ymName=t=>{const ok=(y,m)=>+m>=1&&+m<=12?`${y}-${pad(+m)}`:null;let m;
+      if((m=t.match(/(20\d\d)\s*년\D{0,3}(\d{1,2})\s*월/)||t.match(/(20\d\d)[-._\/ ](\d{1,2})(?!\d)/)))return ok(m[1],m[2]);
+      if((m=t.match(/(?<!\d)(20\d\d)(\d\d)(?!\d)/)))return ok(m[1],m[2]);   // 202611
+      if((m=t.match(/(?<!\d)(\d\d)(\d\d)(?!\d)/)))return ok('20'+m[1],m[2]);  // 2611, 2009
+      if((m=t.match(/(?<!\d)(\d\d)\s*년\D{0,3}(\d{1,2})\s*월/)||t.match(/(?<!\d)(\d\d)[-._](\d{1,2})(?!\d)/)))return ok('20'+m[1],m[2]);
+      return null;};
+    const fromName=ymName(stem);const inFile=ymRe(head);
+    let ym=fromName||inFile;
     if(!ym){const cnt={};sheets.slice(0,3).forEach(sh=>(sh.grid||[]).slice(0,60).forEach(r=>(r||[]).forEach(v=>{if(v instanceof Date&&!isNaN(v)){const k=`${v.getFullYear()}-${pad(v.getMonth()+1)}`;cnt[k]=(cnt[k]||0)+1;}})));ym=Object.keys(cnt).sort((a,b2)=>cnt[b2]-cnt[a])[0]||null;}
     if(!ym){const mm=nm.match(/(\d{1,2})\s*월/);if(mm)ym=`${today().slice(0,4)}-${pad(+mm[1])}`;}
-    return {type,sid,ym:ym||addMonth(ymOf(today()),-1)};},
-  async run(o,type,sid,ym,sheets){if(type==='log')this.log(o,sid,ym,sheets);else await this.ledger(o,type,sid,ym,sheets);},
+    return {type,sid,ym:ym||addMonth(ymOf(today()),-1),fromName:!!fromName,inFile:fromName&&inFile&&inFile!==fromName?inFile:null};},
+  async run(o,type,sid,ym,sheets,fileYm){if(type==='log')this.log(o,sid,ym,sheets,fileYm);else await this.ledger(o,type,sid,ym,sheets);},
   async addFiles(b,files){const T=this.TYPES;const list=$('#xAuto',b);const all=$('#xAll',b);files=[...files].filter(f=>/\.xls[xm]?$/i.test(f.name));if(!files.length)return toast('엑셀 파일(.xlsx)을 넣어 주세요.');
     for(const f of files){const box=document.createElement('div');box.className='card xfile';box.innerHTML=`<div class="muted">${esc(f.name)} 읽는 중…</div>`;list.appendChild(box);
       let sheets;try{sheets=await XL.read(f);}catch(e){console.error(e);box.innerHTML=`<div class="note bad">${esc(f.name)}: 파일을 읽지 못했습니다 (${esc(e.message||e)})</div>`;continue;}
@@ -1630,9 +1639,10 @@ const Importer={
         <select data-k="s"><option value="${d.sid||''}">${d.sid?STORES[d.sid].name:'사업장 선택'}</option></select>
         <input type="month" data-k="m" value="${d.ym}"></div><div class="xf-out"></div>`;
       if(d.type)sel();
+      if(d.inFile){const w=document.createElement('div');w.className='muted';w.style.cssText='font-size:13px;margin:-2px 0 8px';const f2=ym=>{const[y,m]=ym.split('-');return `${y}년 ${+m}월`;};w.textContent=`ℹ️ 파일 안 제목은 ${f2(d.inFile)}이지만, 파일 이름에 맞춰 ${f2(d.ym)}로 넣어요.`;box.insertBefore(w,$('.xf-out',box));}
       const out=$('.xf-out',box);const go=async()=>{const ty=$('[data-k=t]',box).value,sd=$('[data-k=s]',box).value,ym=$('[data-k=m]',box).value;
         if(!ty||!sd||!ym){out.innerHTML='<div class="note bad">종류·사업장·월을 골라 주세요.</div>';return;}
-        out.innerHTML='<div class="muted">내용 확인 중…</div>';try{await this.run(out,ty,sd,ym,sheets);}catch(e){console.error(e);out.innerHTML=`<div class="note bad">내용을 해석하지 못했습니다: ${esc(e.message||e)}</div>`;}this.allBtn(b);};
+        out.innerHTML='<div class="muted">내용 확인 중…</div>';try{await this.run(out,ty,sd,ym,sheets,d.inFile);}catch(e){console.error(e);out.innerHTML=`<div class="note bad">내용을 해석하지 못했습니다: ${esc(e.message||e)}</div>`;}this.allBtn(b);};
       $('[data-k=t]',box).onchange=()=>{sel();go();};$('[data-k=s]',box).onchange=go;$('[data-k=m]',box).onchange=go;
       await go();}
     this.allBtn(b);},
@@ -1665,7 +1675,7 @@ const Importer={
         DB.endSession();for(const k in res.docs){if(Object.keys(res.docs[k]).length)await DB.commit(sid,k,res.docs[k],'엑셀 등록');}
         if(res.memo&&res.memo.length){const ex=await DB.get(DB.dataPath(sid,'vendormemo'));if(!ex||!Object.values(ex.rows||{}).some(r=>r&&!r._del)){const ch={};res.memo.forEach((r,i)=>{ch[`rows/m${i+1}/name`]=r.name;ch[`rows/m${i+1}/memo`]=r.memo;ch[`rows/m${i+1}/o`]=i+1;});await DB.commit(sid,'vendormemo',ch,'엑셀 등록');}}
         DB.endSession();o.innerHTML=`<div class="note">등록했습니다. ${STORES[sid].name} 탭에서 확인해 보세요.</div>`;}catch(e){console.error(e);btn.disabled=false;btn.textContent='이대로 등록';toast('등록 실패: '+(e.message||e.code),4000);}};},
-  log(o,sid,ym,sheets){const res=XL.parse(sid,sheets,ym);
+  log(o,sid,ym,sheets,fileYm){const res=XL.parse(sid,sheets,ym,fileYm);
       const dates=Object.keys(res.days).sort();if(!dates.length){o.innerHTML='<div class="note bad">등록할 내용을 찾지 못했습니다. 사업장과 월이 파일과 맞는지 확인해 주세요.</div>';return;}
       const fs=allFields(sid).filter(f=>f.m&&f.ty!=='people');
       o.innerHTML=`<div class="card"><h3>${STORES[sid].name} ${ym} · ${dates.length}일치 확인<span class="hint">${Object.keys(res.weeks).length?`주간 총평 ${Object.keys(res.weeks).length}건 포함`:''}</span></h3><div class="tw"><table class="t"><thead><tr><th class="st">날짜</th>${fs.map(f=>`<th>${esc(f.l)}</th>`).join('')}<th>작성자</th><th>특이사항</th></tr></thead><tbody>
