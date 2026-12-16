@@ -424,6 +424,9 @@ table.cv th,table.cv td{border-bottom:1px dashed var(--line);padding:8px 10px;te
 table.cv thead th{border-bottom:1px solid var(--line);font-weight:700}
 table.cv tbody th{text-align:left;font-weight:600;color:var(--sub)}
 td.cv-ok{color:#16a34a;font-weight:800}td.cv-no{color:#c7ccd6}td.cv-part{color:#c2410c;font-size:12px;font-weight:700}
+#gearBtn{position:relative}
+.gbadge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#e5484d;color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center}
+table.t td.lk{background:#f6f7f9;color:#8a93a3}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="../config.js"></script>
@@ -685,6 +688,27 @@ const S={store:null,tab:'log',view:'day',date:today(),edit:false,admTab:'org',st
 let USERS={},CFG={},_unsubs=[],_viewUnsubs=[];
 const root=()=>$('#app');
 const canWrite=sid=>DB.me&&(DB.me.role==='admin'||(DB.me.role==='staff'&&DB.me.storeId===sid));
+// ── 업무일지: 직원은 오늘(마감이 늦을 때를 위해 새벽 2시까지는 어제도)만 고치고, 지난 날짜는 관리자가 승인한 날만 ──
+const kstDay=ms=>{const d=new Date(ms+9*3600e3);return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`;};
+const openDays=()=>{const n=Date.now();return [kstDay(n),kstDay(n-2*3600e3)];};
+let UNLOCKS={},EDITREQS={};
+const UNLOCK_H=24;
+const unlockOf=(sid,date)=>{const u=DB.me&&UNLOCKS['daily_'+date+'_'+DB.me.uid];return u&&u.sid===sid&&u.untilMs>Date.now()?u:null;};
+const canDay=(sid,date)=>!!(canWrite(sid)&&(DB.me.role==='admin'||openDays().includes(date)||unlockOf(sid,date)));
+const pendingReqs=()=>Object.values(EDITREQS).filter(r=>r.status==='pending').sort((a,b)=>a.at-b.at);
+function reqEdit(sid,date){const mine=Object.values(EDITREQS).find(r=>r._sid===sid&&r.date===date&&r.uid===DB.me.uid&&r.status==='pending');
+  if(mine)return modal(`<h2>${fmtDate(date)} 수정 요청</h2><p>관리자 승인을 기다리는 중이에요.<br><span class="muted">요청: ${esc(mine.name||'')} · ${fmtTs(mine.at)}</span></p>${mine.reason?`<div class="note" style="white-space:pre-wrap">${esc(mine.reason)}</div>`:''}<div class="row"><button class="btn" data-close>닫기</button></div>`);
+  modal(`<h2>${fmtDate(date)} 업무일지 수정 요청</h2><p class="muted" style="margin-top:0">지난 날짜는 관리자가 승인하면 ${UNLOCK_H}시간 동안 고칠 수 있어요. 무엇을 고칠지 적어 주세요.</p><textarea id="rqT" class="in" style="width:100%;min-height:110px;font-size:16px" placeholder="예) 현금 매출을 잘못 적었어요 (120,000 → 210,000)"></textarea><div class="row"><button class="btn ghost" data-close>취소</button><button class="btn acc" id="rqOk">요청 보내기</button></div>`,(m,close)=>{
+    $('#rqOk',m).onclick=async()=>{const reason=$('#rqT',m).value.trim();if(!reason)return toast('무엇을 고칠지 적어 주세요.');const b=$('#rqOk',m);b.disabled=true;
+      try{if(!(await pickActor())){b.disabled=false;return;}await DB.setDoc(`stores/${sid}/editreqs/${rid()+rid()}`,{date,uid:DB.me.uid,name:DB.who(),reason,at:Date.now(),status:'pending'});close();toast('요청을 보냈어요. 관리자가 승인하면 수정할 수 있어요.',3000);renderFloats();}
+      catch(e){console.error(e);b.disabled=false;toast('요청을 보내지 못했어요: '+(e.message||e.code),4000);}};});}
+function openReqs(){const draw=m=>{const box=$('#rqList',m);const all=Object.values(EDITREQS).sort((a,b)=>(a.status==='pending')===(b.status==='pending')?b.at-a.at:a.status==='pending'?-1:1).slice(0,40);
+    box.innerHTML=all.map(r=>`<div class="card" style="margin:0 0 8px;padding:12px;box-shadow:none;border:1px solid var(--line)"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>${esc(STORES[r._sid]?STORES[r._sid].name:r._sid)} · ${fmtDate(r.date)}</b><span class="muted">${esc(r.name||'')} · ${fmtTs(r.at)}</span><span style="flex:1"></span>${r.status==='pending'?`<button class="btn ghost sm" data-rq="no" data-id="${r._id}">거절</button><button class="btn acc sm" data-rq="ok" data-id="${r._id}">승인 (${UNLOCK_H}시간)</button>`:`<span class="tag ${r.status==='ok'?'':'h'}">${r.status==='ok'?'승인됨':'거절됨'}${r.decidedBy?' · '+esc(r.decidedBy):''}</span>`}</div>${r.reason?`<div style="white-space:pre-wrap;margin-top:6px">${esc(r.reason)}</div>`:''}</div>`).join('')||'<div class="muted">요청이 없어요.</div>';
+    $$('[data-rq]',box).forEach(b=>b.onclick=async()=>{const r=EDITREQS[b.dataset.id];if(!r)return;b.disabled=true;const ok=b.dataset.rq==='ok';
+      try{if(ok)await DB.setDoc(`stores/${r._sid}/unlocks/daily_${r.date}_${r.uid}`,{sid:r._sid,date:r.date,uid:r.uid,name:r.name||'',untilMs:Date.now()+UNLOCK_H*3600e3,by:DB.me.uid,at:Date.now()});
+        await DB.setDoc(`stores/${r._sid}/editreqs/${r._id}`,{status:ok?'ok':'no',decidedBy:dn(DB.me),decidedAt:Date.now()});r.status=ok?'ok':'no';r.decidedBy=dn(DB.me);draw(m);toast(ok?`승인했어요. ${UNLOCK_H}시간 동안 고칠 수 있어요.`:'거절했어요.');}
+      catch(e){console.error(e);b.disabled=false;toast('처리하지 못했어요: '+(e.message||e.code),4000);}});};
+  modal(`<h2>지난 날짜 수정 요청</h2><p class="muted" style="margin-top:0">승인하면 요청한 직원이 그 날짜 업무일지를 ${UNLOCK_H}시간 동안 고칠 수 있어요. 고친 내용은 변경이력에 남아요.</p><div id="rqList"></div><div class="row"><button class="btn" data-close>닫기</button></div>`,m=>{draw(m);});}
 const canSeeHist=()=>DB.me&&(DB.me.role==='admin'||DB.me.role==='exec');
 const myStores=()=>DB.me.role==='staff'?STORE_IDS.filter(s=>s===DB.me.storeId):STORE_IDS;
 const storeCfg=sid=>CFG[sid]||{};
@@ -704,7 +728,7 @@ function clearAll(){clearView();_unsubs.forEach(f=>{try{f();}catch(e){}});_unsub
 
 // 자동 저장기: 입력이 멈추면 1.2초 뒤 저장, 화면을 떠나도 저장
 const Saver={q:{},timer:null,state:'',
-  put(sid,docId,key,val,note){const k=sid+'|'+docId;(this.q[k]=this.q[k]||{sid,docId,ch:{},note}).ch[key]=val;this.set('pending');clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),1200);},
+  put(sid,docId,key,val,note){if(docId.startsWith('daily_')&&!canDay(sid,docId.slice(6,16))){toast('지난 날짜는 관리자 승인 후 고칠 수 있어요.');return;}const k=sid+'|'+docId;(this.q[k]=this.q[k]||{sid,docId,ch:{},note}).ch[key]=val;this.set('pending');clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),1200);},
   async flush(now){clearTimeout(this.timer);if(!now)await new Promise(r=>setTimeout(r,0));const q=this.q;this.q={};const ks=Object.keys(q);if(!ks.length)return;
     try{for(const k of ks){const{sid,docId,ch,note}=q[k];
       if(docId.startsWith('daily_')&&DB.me&&!(DB.isShared()&&!DB.actor)){const cur=DB.cache[DB.dataPath(sid,docId)]||{};const w=cur.writers||[];const me=DB.who();if(!w.includes(me)&&!('writers' in ch))ch.writers=[...w,me];}
@@ -748,7 +772,7 @@ function renderMain(){clearAll();
   root().innerHTML=`<header class="top"><div class="topbar"><div class="brand"><img src="${LOGO}" alt=""><h1>꽃밥이야기<small id="stSub"></small></h1></div><nav class="tabs" id="storeTabs"></nav>
     <div class="who"><b>${esc(dn(DB.me))}</b><span class="ver" id="verTag" title="앱 버전">v${APP_VER}</span>${DB.isShared()?'<button class="ibtn" id="actBtn" style="font-size:12px;padding:5px 9px"></button>':''}<button class="ibtn rnd" id="gearBtn" aria-label="설정" title="변경이력 · 관리자 설정" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button class="ibtn rnd" id="menuBtn" aria-label="메뉴">☰</button></div></div></header><div id="subTabs" class="subtabs"></div><main id="view"></main><div id="floats"></div>`;
   loadActor();const ab0=$('#actBtn');if(ab0){const lab=()=>ab0.textContent=DB.actor?'작성자: '+DB.actor:'작성자 선택';lab();ab0.onclick=async()=>{await Saver.flush();await pickActor(true);lab();};window._actLab=lab;}
-  $('#gearBtn').onclick=()=>modal(`<h2>설정</h2><div style="display:grid;gap:8px">${DB.me.role==='admin'?'<button class="btn acc" data-g="_import">📄 엑셀 파일로 채우기</button>':''}${canSeeHist()?'<button class="btn ghost" data-g="_hist">변경이력 · 복구</button>':''}${DB.me.role==='admin'?'<button class="btn ghost" data-g="_admin">관리자 설정</button>':''}</div><div class="row"><button class="btn ghost" data-close>닫기</button></div>`,(m,close)=>{$$('[data-g]',m).forEach(b=>b.onclick=async()=>{close();await leaveEdit();if(b.dataset.g==='_import'){S.store='_admin';S.admTab='import';S.cat=null;renderTabs();renderView();return;}S.store=b.dataset.g;S.cat=null;S.stockView='entry';renderTabs();renderView();});});
+  $('#gearBtn').onclick=()=>modal(`<h2>설정</h2><div style="display:grid;gap:8px">${DB.me.role==='admin'?`<button class="btn ${pendingReqs().length?'acc':'ghost'}" data-g="_reqs">✋ 지난 날짜 수정 요청${pendingReqs().length?` <b>${pendingReqs().length}건</b>`:''}</button><button class="btn acc" data-g="_import">📄 엑셀 파일로 채우기</button>`:''}${canSeeHist()?'<button class="btn ghost" data-g="_hist">변경이력 · 복구</button>':''}${DB.me.role==='admin'?'<button class="btn ghost" data-g="_admin">관리자 설정</button>':''}</div><div class="row"><button class="btn ghost" data-close>닫기</button></div>`,(m,close)=>{$$('[data-g]',m).forEach(b=>b.onclick=async()=>{close();await leaveEdit();if(b.dataset.g==='_reqs'){openReqs();return;}if(b.dataset.g==='_import'){S.store='_admin';S.admTab='import';S.cat=null;renderTabs();renderView();return;}S.store=b.dataset.g;S.cat=null;S.stockView='entry';renderTabs();renderView();});});
   if(!window._xDropOn){window._xDropOn=1;
     const isX=e=>e.dataTransfer&&[...(e.dataTransfer.items||[])].some(i=>i.kind==='file');
     document.addEventListener('dragover',e=>{if(DB.me&&DB.me.role==='admin'&&isX(e))e.preventDefault();});
@@ -758,6 +782,9 @@ function renderMain(){clearAll();
     $('#mPw',m).onclick=()=>{close();pwForm(false);};$('#mOut',m).onclick=()=>{close();DB.logout();};
     $('#mUpd',m).onclick=async()=>{await Saver.flush(true);toast('최신 버전을 확인하는 중입니다…');try{if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));}if(navigator.serviceWorker){const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.update().catch(()=>{})));}}catch(e){}location.reload();};
     $('#mInst',m).onclick=()=>{close();modal(`<h2>앱으로 설치</h2><div style="line-height:1.8">아이폰: 사파리로 접속 → 아래 공유 버튼 → 홈 화면에 추가<br>갤럭시: 크롬으로 접속 → 오른쪽 위 점 세 개 → 앱 설치(또는 홈 화면에 추가)<br>PC 크롬: 주소창 오른쪽의 설치 아이콘</div><div class="row"><button class="btn" data-close>확인</button></div>`);};});
+  UNLOCKS={};EDITREQS={};
+  if(DB.me.role==='staff'&&DB.me.storeId)_unsubs.push(DB.watchColl(`stores/${DB.me.storeId}/unlocks`,m=>{UNLOCKS=m||{};if(!S.edit&&!$('.modal')&&S.tab==='log'&&STORES[S.store])renderView();}));
+  STORE_IDS.forEach(sid=>{if(DB.me.role==='admin'||(DB.me.role==='staff'&&DB.me.storeId===sid))_unsubs.push(DB.watchColl(`stores/${sid}/editreqs`,m=>{for(const k in EDITREQS)if(EDITREQS[k]._sid===sid)delete EDITREQS[k];for(const k in m||{})EDITREQS[k]={...m[k],_sid:sid,_id:k};renderTabs();if(!S.edit&&!$('.modal')&&STORES[S.store])renderFloats();}));});
   _unsubs.push(DB.watchColl('users',m=>{USERS=Object.fromEntries(Object.entries(m).filter(([,u])=>u&&u.role!=='guest')); /* 꽃밥워크 외부 계정은 업무일지 명단에서 뺌 */if(S.store==='_admin'&&S.admTab==='org'&&!$('.modal'))renderView();}));
   let first=stores.length,shown=false;const go=()=>{renderTabs();if(!shown){shown=true;renderView();}};
   stores.forEach(sid=>_unsubs.push(DB.watch('stores/'+sid,d=>{const was=JSON.stringify(CFG[sid]);CFG[sid]=d||{};if(first>0){first--;if(first===0)go();}else if(was!==JSON.stringify(CFG[sid])){renderTabs();if(!S.edit&&!$('.modal'))renderView();}})));
@@ -766,7 +793,8 @@ function renderMain(){clearAll();
 function renderTabs(){
   const stores=myStores();let h=stores.map(s=>`<button data-s="${s}" class="${S.store===s?'on':''}">${STORES[s].name}</button>`).join('');
   // 변경이력·관리자는 위쪽 톱니바퀴로 (탭에는 사업장 이름만)
-  const gb=$('#gearBtn');if(gb){gb.hidden=!(canSeeHist()||DB.me.role==='admin');gb.classList.toggle('on',S.store==='_hist'||S.store==='_admin');}
+  const gb=$('#gearBtn');if(gb){gb.hidden=!(canSeeHist()||DB.me.role==='admin');gb.classList.toggle('on',S.store==='_hist'||S.store==='_admin');
+    const pn=DB.me.role==='admin'?pendingReqs().length:0;let bd=$('.gbadge',gb);if(pn){if(!bd){bd=document.createElement('span');bd.className='gbadge';gb.appendChild(bd);}bd.textContent=pn;}else if(bd)bd.remove();}
   $('#storeTabs').innerHTML=h;$$('#storeTabs button').forEach(b=>b.onclick=async()=>{await leaveEdit();S.store=b.dataset.s;S.cat=null;S.stockView='entry';renderTabs();renderView();});
   $('#stSub').textContent=STORES[S.store]?STORES[S.store].name:'';{const tb=$('#storeTabs');if(tb)tb.classList.toggle('solo',$$('button',tb).length<=1);}
   const st=$('#subTabs');
@@ -800,6 +828,9 @@ function pickActor(force){return new Promise(res=>{if(!DB.isShared()||(DB.actor&
     $$('[data-an]',m).forEach(b=>b.onclick=()=>{DB.actor=b.dataset.an;DB._sess={};try{localStorage.setItem('fr_actor',JSON.stringify({uid:DB.me.uid,date:today(),name:DB.actor}));}catch(e){}done=true;close();if(window._actLab)window._actLab();res(true);});
     $('#cN',m).onclick=()=>{close();if(!done)res(false);};});});}
 function renderFloats(){const f=$('#floats');if(!f)return;if(!STORES[S.store]||!canWrite(S.store)){f.innerHTML='';return;}
+  if(!S.edit&&S.tab==='log'&&S.view!=='week'&&S.view!=='month'&&!canDay(S.store,S.date)){$$('.mdone').forEach(x=>x.remove());
+    const mine=Object.values(EDITREQS).some(r=>r._sid===S.store&&r.date===S.date&&r.uid===DB.me.uid&&r.status==='pending');
+    f.innerHTML=`<button class="btn ${mine?'ghost':'acc'} fab" id="reqEdit">${mine?'⏳ 수정 승인 대기 중':'🔒 수정 요청'}</button>`;tap($('#reqEdit'),()=>reqEdit(S.store,S.date));return;}
   if(!S.edit){$$('.mdone').forEach(x=>x.remove());f.innerHTML=`<button class="btn acc fab" id="goEdit">✎ 기록하기</button>`;tap($('#goEdit'),async()=>{if(!(await pickActor()))return;
       if(S.tab==='log'&&S.view==='week'){/* 주간은 표에서 바로 입력 */S.itemEdit=false;S.edit=true;{const[wa,wb]=weekRange(S.store,S.date);if(wa<=today()&&today()<=wb)S.scrollToday=true;}renderView();return;}
       else if(S.tab==='log'&&S.view==='month'){/* 월간도 표에서 바로 입력 */S.itemEdit=false;S.edit=true;if(ymOf(S.date)===ymOf(today()))S.scrollToday=true;renderView();return;}
@@ -913,10 +944,12 @@ function ftext(f,d){const v=fval(f,d);if(v==null||v==='')return'';
 }
 const Log={
   render(v,sid){this.sid=sid;this.v=v;
+    if(S.edit&&S.view!=='week'&&S.view!=='month'&&!canDay(sid,S.date)){S.edit=false;toast('지난 날짜는 관리자 승인 후 고칠 수 있어요. 아래 \'수정 요청\'을 눌러 주세요.',3000);}
     if(S.view==='check'&&sid!=='market')S.view='day';
     const views=[['day','일간'],['week','주간'],['month','월간']];if(sid==='market')views.push(['check','점검표']);
     const unit=S.view==='check'?'day':S.view;
-    v.innerHTML=`<div class="bar"><div class="seg">${views.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</div>${dateNav(unit)}<span class="sp"></span>${Xport.btn()}${canSeeHist()&&unit==='day'?'<button class="ibtn" id="dHist">기록 이력</button>':''}</div><div id="logBody"></div>`;
+    const ul=unit==='day'&&DB.me.role!=='admin'&&!openDays().includes(S.date)&&unlockOf(sid,S.date);
+    v.innerHTML=`<div class="bar"><div class="seg">${views.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</div>${dateNav(unit)}<span class="sp"></span>${Xport.btn()}${canSeeHist()&&unit==='day'?'<button class="ibtn" id="dHist">기록 이력</button>':''}</div>${ul?`<div class="note" style="margin:0 0 10px">🔓 관리자 승인으로 ${fmtTs(ul.untilMs)}까지 이 날짜를 고칠 수 있어요.</div>`:''}<div id="logBody"></div>`;
     Xport.bind(v,()=>Xport.log(sid,ymOf(S.date)));
     $$('[data-v]',v).forEach(b=>b.onclick=async()=>{await Saver.flush();S.view=b.dataset.v;renderView();});
     bindDateNav(v,unit,()=>renderView());
@@ -1015,7 +1048,8 @@ const Log={
   },
   // ---- 주간, 월간 표에서 엑셀처럼 바로 입력 (공통) ----
   gKey(f){return f.ty==='pnum'?(f.base.ty==='pair'?f.base.k+(f.i?'G':'T'):null):(['money','int','text','mid'].includes(f.ty)?f.k:null);},
-  gCell(f,d,x,tc){const num1=['money','int','calc','pnum'].includes(f.ty);const isN=f.k==='notes'||f.more||f.ty==='long';const isP=['people','peopleMemo','workers'].includes(f.ty);const k=isN?null:this.gKey(f);
+  gCell(f,d,x,tc){const num1=['money','int','calc','pnum'].includes(f.ty);
+    if(!canDay(this.sid,x))return `<td class="${num1?'n':'txt clip'} ${tc} lk" title="지난 날짜는 관리자 승인 후 고칠 수 있어요"><div style="max-height:60px">${esc(ftext(f,d))}</div></td>`;const isN=f.k==='notes'||f.more||f.ty==='long';const isP=['people','peopleMemo','workers'].includes(f.ty);const k=isN?null:this.gKey(f);
     if(k&&num1)return `<td class="n ed ${tc}"><input class="cell" inputmode="numeric" data-d="${x}" data-k="${k}" data-ty="${f.ty==='money'?'money':'int'}" value="${esc(ftext(f,d))}"></td>`;
     if(k)return `<td class="ed ${tc}" style="min-width:120px"><textarea class="cell wta" rows="1" data-d="${x}" data-k="${k}">${esc(d[k]||'')}</textarea></td>`;
     if(isN)return `<td data-note="${x}" data-nk="${f.k}" style="cursor:pointer;min-width:${f.k==='notes'?200:110}px" class="txt clip ${tc}"><div data-wt="${f.k}|${x}" style="max-height:60px">${esc(ftext(f,d))}</div><div class="more">✎ 눌러서 입력</div></td>`;
@@ -1059,7 +1093,7 @@ const fs=splitPairs(allFields(sid).filter(f=>f.m)).map(f=>f.ty==='pnum'&&f.base.
     $$('[data-go]',body).forEach(h=>h.onclick=()=>{S.date=h.dataset.go;S.view='day';renderView();});this.bindNotes(body);
   },
   bindNotes(body){$$('[data-note]',body).forEach(c=>c.onclick=()=>this.noteModal(c.dataset.note,c.dataset.nk||'notes'));},
-  noteModal(date,key='notes',direct){const sid=this.sid;const L=key==='notes'?'특이사항':((allFields(sid).find(f=>f.k===key)||{}).l||key);const cur=()=>((this.docs||{})['daily_'+date]||{});const can=canWrite(sid);
+  noteModal(date,key='notes',direct){const sid=this.sid;const L=key==='notes'?'특이사항':((allFields(sid).find(f=>f.k===key)||{}).l||key);const cur=()=>((this.docs||{})['daily_'+date]||{});const can=canDay(sid,date);
     const view=()=>{const d=cur();const close=modal(`<h2>${fmtDate(date)} ${L}</h2>${d._byName?`<div class="muted" style="margin-bottom:8px">작성자: ${esc((d.writers||[]).join(', ')||d._byName)}</div>`:''}<div style="white-space:pre-wrap;word-break:break-word;line-height:1.7;font-size:15px;min-height:80px">${d[key]?esc(d[key]):'<span class="muted">기록된 내용이 없습니다.</span>'}</div><div class="row">${can?'<button class="btn ghost" id="nEdit">수정</button>':''}<button class="btn" data-close>닫기</button></div>`,(m,cl)=>{const e=$('#nEdit',m);if(e)e.onclick=async()=>{if(!(await pickActor()))return;cl();edit();};});};
     const edit=()=>{const d=cur();modal(`<h2>${fmtDate(date)} ${L} 수정</h2><textarea id="nV" class="in" style="width:100%;min-height:50vh;line-height:1.6;font-size:16px">${esc(d[key]||'')}</textarea><div class="muted" style="margin-top:6px">저장하면 수정 전 내용은 변경이력에 남습니다.</div><div class="row"><button class="btn ghost" id="nX">취소</button><button class="btn" id="nOk">저장</button></div>`,(m,cl)=>{const ta=$('#nV',m);setTimeout(()=>ta.focus(),80);$('#nX',m).onclick=()=>{cl();view();};
         $('#nOk',m).onclick=async()=>{const v=ta.value.trim()===''?null:ta.value;DB.endSession();Saver.put(sid,'daily_'+date,key,v);await Saver.flush(true);DB.endSession();cl();toast('저장했습니다.');};});};

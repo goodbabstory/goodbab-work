@@ -12,6 +12,19 @@ service cloud.firestore {
     function isStaffOf(sid) { return active() && meDoc().role == 'staff' && meDoc().storeId == sid; }
     function canRead(sid) { return isAdmin() || isExec() || isStaffOf(sid); }
     function canWrite(sid) { return isAdmin() || isStaffOf(sid); }
+    // 업무일지(daily_YYYY-MM-DD): 직원은 한국 시간 오늘(새벽 2시까지는 어제도)만, 지난 날짜는 관리자 승인(unlocks)이 있을 때만
+    function p2(n) { return n < 10 ? '0' + string(n) : string(n); }
+    function dayOf(t) { return 'daily_' + string(t.year()) + '-' + p2(t.month()) + '-' + p2(t.day()); }
+    function isOpenDay(docId) {
+      return docId == dayOf(request.time + duration.value(9, 'h')) || docId == dayOf(request.time + duration.value(7, 'h'));
+    }
+    function unlocked(sid, docId) {
+      let u = /databases/$(database)/documents/stores/$(sid)/unlocks/$(docId + '_' + request.auth.uid);
+      return exists(u) && get(u).data.untilMs > request.time.toMillis();
+    }
+    function dayOK(sid, docId) {
+      return isAdmin() || !docId.matches('daily_.*') || isOpenDay(docId) || unlocked(sid, docId);
+    }
     function booted() { return exists(/databases/$(database)/documents/meta/bootstrap); }
 
     // ── 꽃밥워크 초대 링크 ──
@@ -87,11 +100,22 @@ service cloud.firestore {
         allow update: if canWrite(sid);
       }
 
+      // 지난 날짜 업무일지 수정 요청 (직원) / 승인 (관리자)
+      match /editreqs/{rid} {
+        allow read: if canRead(sid);
+        allow create: if canWrite(sid) && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending';
+        allow update, delete: if isAdmin();
+      }
+      match /unlocks/{uid} {
+        allow read: if canRead(sid);
+        allow write: if isAdmin();
+      }
+
       // 업무일지, 재고, 현금출납장 기록
       match /data/{docId} {
         allow read: if canRead(sid);
         // 기록할 때는 반드시 같은 묶음 안에 변경이력(history)이 함께 저장되어야 함
-        allow create, update: if canWrite(sid)
+        allow create, update: if canWrite(sid) && dayOK(sid, docId)
           && request.resource.data._by == request.auth.uid
           && request.resource.data._hid is string
           && existsAfter(/databases/$(database)/documents/history/$(request.resource.data._hid))
