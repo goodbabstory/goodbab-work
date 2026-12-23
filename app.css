@@ -696,3 +696,17 @@ html.wl-on .shell .dropdown { z-index: 40; }
 .post .reacts + .post-actions { margin-top: 10px; }
 .chip.prio { font-size: 11px; margin-right: 4px; }
 .frow .fproj { width: 150px; flex: none; font-size: 12.5px; color: var(--muted); }
+
+/* ── v0.40 공통 디자인 다듬기 (둥근 모서리·부드러운 그림자·입력칸 강조) ── */
+:root { --radius: 16px; --shadow: 0 1px 2px rgba(60,40,25,.04), 0 6px 20px rgba(60,40,25,.05); }
+.btn { border-radius: 10px; transition: background .15s, border-color .15s, filter .15s; }
+.btn:hover { border-color: #ddd1c8; }
+.side-menu a { border-radius: 10px; padding: 9px 12px; transition: background .12s; }
+.side-sec { letter-spacing: .2px; }
+.input:focus, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid rgba(179,84,47,.25); outline-offset: 1px; }
+.composer-body input:focus, .composer-body textarea:focus { outline: 0; }
+.topbar .search { transition: box-shadow .15s; }
+.topbar .search:focus-within { box-shadow: 0 0 0 3px rgba(179,84,47,.12); }
+.card-head h3 { letter-spacing: -.2px; }
+.chip { border-radius: 999px; }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #e0d6ce; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; } ::-webkit-scrollbar-track { background: transparent; }
