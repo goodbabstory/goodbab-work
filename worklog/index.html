@@ -462,6 +462,18 @@ html.notes-open table.t td.clip div.nt-x{display:block;-webkit-line-clamp:unset}
 .daybar .dtitle{font-size:18px;font-weight:700;display:flex;align-items:center;gap:6px}
 .tbadge{font-size:12px;font-weight:700;color:#fff;background:var(--acc);border-radius:999px;padding:2px 8px}
 @media(max-width:520px){.wtabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:0 2px 4px;scrollbar-width:none}.wtabs::-webkit-scrollbar{display:none}.wtabs button{min-width:78px;flex:0 0 auto;padding:6px 10px 5px}.lgbar .lbl{display:none}.lgbar{gap:6px}.lgbar .datenav{width:100%;justify-content:center}}
+/* v0.42 직원용 단순화: 오늘 작성 상태, 휴대폰 주간 카드 */
+.tban{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff7e8;border:1px solid #f3dfb2;border-radius:14px;padding:10px 14px;margin:0 auto 12px;max-width:960px;font-weight:600;font-size:14.5px}
+.tban.ok{background:#ecf8f0;border-color:#cbe9d5;color:#1f6b3c}
+.tban .btn,.tban .ibtn{flex:none}
+.dcards{display:flex;flex-direction:column;gap:10px}
+.dcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer}
+.dcard.today{border-color:var(--acc);box-shadow:0 0 0 2px rgba(47,107,255,.12)}
+.dcard.empty{background:#fafbfd}
+.dcard .dh{display:flex;align-items:center;gap:8px;font-size:15px}.dcard .dh .sp{flex:1}.dcard .dh .muted{font-size:12.5px}
+.dcard .dk{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:8px}
+.dcard .dk div{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}.dcard .dk span{color:var(--sub)}.dcard .dk b{font-variant-numeric:tabular-nums}
+.dcard .dn{margin-top:8px;font-size:13.5px;color:#444;line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:keep-all}
 </style></head>
 <body><div id="app"><div style="padding:40vh 0;text-align:center;color:#7a7166">불러오는 중…</div></div>
 <script src="../config.js"></script>
@@ -867,6 +879,7 @@ function renderFloats(){const f=$('#floats');if(!f)return;if(!STORES[S.store]||!
   if(!S.edit&&S.tab==='log'&&S.view!=='week'&&S.view!=='month'&&!canDay(S.store,S.date)){$$('.mdone').forEach(x=>x.remove());
     const mine=Object.values(EDITREQS).some(r=>r._sid===S.store&&r.date===S.date&&r.uid===DB.me.uid&&r.status==='pending');
     f.innerHTML=`<button class="btn ${mine?'ghost':'acc'} fab" id="reqEdit">${mine?'⏳ 수정 승인 대기 중':'🔒 수정 요청'}</button>`;tap($('#reqEdit'),()=>reqEdit(S.store,S.date));return;}
+  if(!S.edit&&S.tab==='log'&&(S.view==='week'||S.view==='month')){$$('.mdone').forEach(x=>x.remove());f.innerHTML='';return;} // 위쪽 '오늘 작성 상태' 띠의 버튼으로 씀
   if(!S.edit){$$('.mdone').forEach(x=>x.remove());f.innerHTML=`<button class="btn acc fab" id="goEdit">${S.tab==='log'&&(S.view==='week'||S.view==='month')?'✏️ 오늘 일지 쓰기':'✎ 기록하기'}</button>`;tap($('#goEdit'),async()=>{if(!(await pickActor()))return;
       if(S.tab==='log'&&(S.view==='week'||S.view==='month')){/* 주간·월간에서는 오늘 일지 입력 화면으로 */await Saver.flush();Log.goDay(today(),true);return;}
       else if((S.tab==='stock'||S.tab==='chae')&&S.stockView==='table'){/* 월간표는 그 자리에서 바로 입력: 오늘 날짜 쪽으로 이동 */if(ymOf(S.date)===ymOf(today())){S.scrollToday=true;S.itemEdit=false;S.edit=true;renderView();return;}}
@@ -877,7 +890,8 @@ function renderFloats(){const f=$('#floats');if(!f)return;if(!STORES[S.store]||!
     // 휴대폰: 아래 막대 대신 위쪽 날짜 줄에 완료 버튼을 둔다 (키패드가 떠도 화면을 가리지 않게)
     if(mbar){f.innerHTML='';$$('.mdone',mbar).forEach(x=>x.remove());const w=document.createElement('div');w.className='mdone';w.innerHTML='<span class="msg">기록 중 <span id="saveSt" class="savest"></span></span><button class="btn acc" id="doneEdit">완료</button>';mbar.appendChild(w);}
     else f.innerHTML=`<div class="editbar"><div class="msg">기록 중입니다. 입력하면 자동으로 저장됩니다. <span id="saveSt" class="savest"></span></div><button class="btn acc" id="doneEdit" style="padding:12px 22px;font-size:16px">완료</button></div>`;
-    tap($('#doneEdit'),async()=>{if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();await Saver.flush(true);S.edit=false;DB.endSession();const back=S.ret||S.ret2;if(S.ret){S.view=S.ret;S.ret=null;}if(S.ret2){S.stockView=S.ret2;S.ret2=null;}if(!back)keepPlace();toast('저장되었습니다.');renderView();});Saver.set(Saver.state==='saved'?'saved':'');}
+    tap($('#doneEdit'),async()=>{if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+      if(S.tab==='log'&&S.view==='day'&&Log.doc){const req=allFields(S.store).filter(f=>f.m&&['money','int','calc'].includes(f.ty));if(req.length&&req.every(f=>!ftext(f,Log.doc))&&!(await confirmBox('매출·인원 칸이 비어 있어요.\n나중에 채워도 되니, 이대로 완료할까요?','네, 완료')))return;}await Saver.flush(true);S.edit=false;DB.endSession();const back=S.ret||S.ret2;if(S.ret){S.view=S.ret;S.ret=null;}if(S.ret2){S.stockView=S.ret2;S.ret2=null;}if(!back)keepPlace();toast('저장되었습니다.');renderView();});Saver.set(Saver.state==='saved'?'saved':'');}
 }
 function sumExpr(raw){const s=String(raw??'').replace(/[,\s]/g,'');if(s==='')return null;if(/^-?\d+(\.\d+)?([+\-]\d+(\.\d+)?)*$/.test(s)){return s.match(/[+\-]?\d+(\.\d+)?/g).reduce((a,b)=>a+Number(b),0);}return null;}
 function dateNav(unit){ // unit: day|week|month
@@ -993,13 +1007,17 @@ const Log={
     else{const wk=this.weeksOf(sid,ym),cur=weekRange(sid,S.date)[0],td=today();
       bar=`<div class="bar lgbar">${dateNav('month')}<span class="sp"></span><button class="ibtn ${unit==='month'?'on':''}" id="lgMonth">${unit==='month'?'📋 주간<span class="lbl"> 보기</span>':'📅 월간<span class="lbl"> 모아보기</span>'}</button>${unit==='month'?`<button class="ibtn" id="ntOpen">${document.documentElement.classList.contains('notes-open')?'특이사항 줄이기':'특이사항 펼치기'}</button>`:''}<button class="ibtn" id="lgSearch" title="특이사항 검색">🔍<span class="lbl"> 검색</span></button>${Xport.btn()}${sid==='market'?'<button class="ibtn" id="lgCheck">점검표</button>':''}${DB.me.role==='admin'&&!S.edit?'<button class="ibtn" id="lgGrid" title="표에서 바로 수정">✎<span class="lbl"> 표에서 수정</span></button>':''}</div>`+
         (unit==='week'?`<div class="wtabs">${wk.map(([a,b],i)=>`<button data-wk="${a}" class="${a===cur?'on':''} ${a<=td&&td<=b?'now':''}"><b>${i+1}주</b><small>${(()=>{const x=a<ym+'-01'?ym+'-01':a,y=b>ym+'-'+pad(daysIn(ym))?ym+'-'+pad(daysIn(ym)):b;return x===y?`${+x.slice(5,7)}/${+x.slice(8)}`:`${+x.slice(5,7)}/${+x.slice(8)}~${+y.slice(8)}`;})()}</small></button>`).join('')}</div>`:'');}
-    v.innerHTML=bar+`${ul?`<div class="note" style="margin:0 0 10px">🔓 관리자 승인으로 ${fmtTs(ul.untilMs)}까지 이 날짜를 고칠 수 있어요.</div>`:''}<div id="logBody"></div>`;
+    const ban=unit!=='day'&&canWrite(sid)?'<div id="todayBan"></div>':'';
+    v.innerHTML=bar+ban+`${ul?`<div class="note" style="margin:0 0 10px">🔓 관리자 승인으로 ${fmtTs(ul.untilMs)}까지 이 날짜를 고칠 수 있어요.</div>`:''}<div id="logBody"></div>`;
     const bk=$('#lgBack',v);if(bk)bk.onclick=async()=>{await Saver.flush();if(S.edit){S.edit=false;DB.endSession();}S.ret=null;S.view=S.back||'week';renderView();};
     const lt=$('#lgToday',v);if(lt)lt.onclick=async()=>{if(!(await pickActor()))return;await Saver.flush();this.goDay(today(),true);};
     const lm=$('#lgMonth',v);if(lm)lm.onclick=async()=>{await Saver.flush();if(S.edit){S.edit=false;DB.endSession();}S.view=unit==='month'?'week':'month';if(S.view==='week'&&ymOf(today())===ym)S.date=today();renderView();};
     const lc=$('#lgCheck',v);if(lc)lc.onclick=async()=>{await Saver.flush();S.back=S.view;S.view='check';S.date=today();renderView();};
     const lg=$('#lgGrid',v);if(lg)lg.onclick=async()=>{if(!(await pickActor()))return;S.itemEdit=false;S.edit=true;renderView();};
     $$('[data-wk]',v).forEach(b=>b.onclick=async()=>{await Saver.flush();const a=b.dataset.wk,e=addDays(a,6),td=today();S.date=(a<=td&&td<=e)?td:(a<ym+'-01'?ym+'-01':a);renderView();});
+    if(ban)_viewUnsubs.push(DB.watch(`stores/${sid}/data/daily_${today()}`,d=>{const el=$('#todayBan',v);if(!el)return;const has=d&&Object.keys(d).some(k=>!k.startsWith('_')&&d[k]!=null&&d[k]!=='');
+      el.innerHTML=has?`<div class="tban ok"><span>✅ 오늘(${+today().slice(5,7)}/${+today().slice(8)}) 업무일지 작성됨${d._byName?` · ${esc(d._byName)}`:''}</span><button class="ibtn" id="tbGo">보기·고치기</button></div>`:`<div class="tban"><span>📝 오늘(${+today().slice(5,7)}/${+today().slice(8)}) 업무일지를 아직 안 썼어요</span><button class="btn acc sm" id="tbGo">✏️ 지금 쓰기</button></div>`;
+      $('#tbGo',el).onclick=async()=>{if(!(await pickActor()))return;await Saver.flush();this.goDay(today(),true);};}));
     if(unit==='month'||unit==='week')bindDateNav(v,'month',()=>{if(S.view==='week'){const y=ymOf(S.date);if(y!==ymOf(today()))S.date=y+'-01';}renderView();});
     Xport.bind(v,()=>Xport.log(sid,ymOf(S.date)));
     if(S.view==='check')bindDateNav(v,'day',()=>renderView());
@@ -1043,7 +1061,7 @@ const Log={
     if(f.ty==='money'||f.ty==='int'){const v=getPath(d,f.k);return `<div class="f">${lab}<input class="num" inputmode="numeric" data-k="${f.k}" data-ty="${f.ty}" value="${v==null?'':won(v)}"></div>`;}
     if(f.ty==='pair')return `<div class="f">${lab}<div class="pair"><input class="num" inputmode="numeric" placeholder="테이블" data-k="${f.k}T" data-ty="int" value="${d[f.k+'T']??''}"><input class="num" inputmode="numeric" placeholder="고객수" data-k="${f.k}G" data-ty="int" value="${d[f.k+'G']??''}"></div></div>`;
     if(f.ty==='text')return `<div class="f">${lab}<input data-k="${f.k}" value="${esc(getPath(d,f.k)??'')}"></div>`;
-    if(f.ty==='mid'||f.ty==='long')return `<div class="f">${lab}<textarea class="${f.ty==='long'?'long':'mid'}" data-k="${f.k}" placeholder="${f.ty==='long'?'자유롭게 길게 적어 주세요. 쓰다가 나가도 자동으로 저장됩니다.':''}">${esc(getPath(d,f.k)??'')}</textarea></div>`;
+    if(f.ty==='mid'||f.ty==='long')return `<div class="f">${f.ty==='long'?'':lab}<textarea class="${f.ty==='long'?'long':'mid'}" data-k="${f.k}" placeholder="${f.ty==='long'?'자유롭게 길게 적어 주세요. 쓰다가 나가도 자동으로 저장됩니다.':''}">${esc(getPath(d,f.k)??'')}</textarea></div>`;
     return `<div class="f">${lab}<div data-chips="${f.k}"></div></div>`;
   },
   // 이름 칩 입력: 글자를 치면 직원 이름이 추천됨
@@ -1094,6 +1112,14 @@ const Log={
     if(S.edit&&canWrite(sid)){if(this.wBuilt===a&&$('table.t',body)){this.wds=ds;if(this.ctx)this.ctx.doc=docs['daily_'+this.ctx.date];this.weekRecalc();return;}return this.drawWeekEdit(a,days,ds,docs,wk);}
     const rows=logSchema(sid).map(s=>(s.fields.length===1&&s.fields[0].k==='notes'?'':`<tr><th colspan="9" style="background:#e6edfb;text-align:left;position:static"><span style="position:sticky;left:10px;display:inline-block">${esc(s.t)}</span></th></tr>`)+splitPairs(s.fields).map(f=>{const n=['money','int','calc','pnum'].includes(f.ty);const isN=f.k==='notes'||f.more;
       return `<tr><td class="st">${f.k==='notes'?'특이사항':esc(f.wl||f.l.replace(/\s*\(/,'\n(')).replace(/\n/g,'<br>')}</td>${ds.map((d,i)=>`<td ${isN?`data-note="${days[i]}" data-nk="${f.k}" style="cursor:pointer"`:''} class="${n?'n':'txt clip'} ${days[i]===td?'today tcol':''}"><div>${esc(ftext(f,d))}</div>${isN&&d[f.k]?'<div class="more">전체 보기</div>':''}</td>`).join('')}<td class="n tot">${this.sumCell(f,ds)}</td></tr>`;}).join('')).join('');
+    if(isPhone()){const kf=splitPairs(allFields(sid).filter(f=>f.m)).filter(f=>!['people','peopleMemo','workers'].includes(f.ty)).slice(0,4);
+      body.innerHTML=`<div class="dcards">${days.map((x,i)=>{const d=ds[i];const has=Object.keys(d).some(k=>!k.startsWith('_')&&d[k]!=null&&d[k]!=='');const nt=String(d.notes||'');
+        return `<div class="dcard ${x===td?'today':''} ${has?'':'empty'}" data-go="${x}"><div class="dh"><b class="wk${dowOf(x)}">${+x.slice(5,7)}/${+x.slice(8)} (${DOW[dowOf(x)]})</b>${x===td?'<span class="tbadge">오늘</span>':''}<span class="sp"></span>${has?`<span class="muted">${esc((d.writers||[]).join(', ')||d._byName||'')}</span>`:(x<td?'<span class="muted">미작성</span>':'')}</div>
+        ${has?`<div class="dk">${kf.map(f=>`<div><span>${esc(f.ms||f.l)}</span><b>${esc(ftext(f,d))||'-'}</b></div>`).join('')}</div>${nt?`<div class="dn">${esc(nt)}</div>`:''}`:''}</div>`;}).join('')}</div>
+        ${sid==='market'?`<div class="card"><h3>주간 총평</h3>${canWrite(sid)?`<textarea class="in mid" id="wkRev" style="width:100%" placeholder="이번 주 총평">${esc(wk&&wk.review||'')}</textarea>`:`<div class="val">${esc(wk&&wk.review||'-')}</div>`}</div>`:''}`;
+      $$('[data-go]',body).forEach(h=>h.onclick=()=>this.goDay(h.dataset.go));
+      const wr2=$('#wkRev',body);if(wr2){wr2.oninput=()=>Saver.put(sid,'week_'+a,'review',wr2.value||null);wr2.onblur=()=>Saver.flush();}
+      return;}
     body.innerHTML=`<div class="tw fit"><table class="t"><thead><tr><th class="st">항목</th>${days.map(x=>`<th data-go="${x}" class="wk${dowOf(x)} ${x===td?'today tcol':''}" style="cursor:pointer;min-width:104px">${+x.slice(5,7)}/${+x.slice(8)} (${DOW[dowOf(x)]})</th>`).join('')}<th class="tot">주간합계</th></tr></thead><tbody>${rows}</tbody></table></div>`+
       `<div class="muted" style="margin:8px 2px;text-align:center">날짜를 누르면 그날 일지 전체가 열리고, 특이사항 칸을 누르면 전체 내용이 창으로 뜹니다.</div>`+(sid==='market'?`<div class="card"><h3>주간 총평</h3>${canWrite(sid)?`<textarea class="in mid" id="wkRev" style="width:100%" placeholder="이번 주 총평">${esc(wk&&wk.review||'')}</textarea>`:`<div class="val">${esc(wk&&wk.review||'-')}</div>`}</div>`:'');
     $$('[data-go]',body).forEach(h=>h.onclick=()=>this.goDay(h.dataset.go));
@@ -1913,7 +1939,7 @@ const XW={
 };
 
 const Xport={
-  can(){return !!DB.me;},
+  can(){return !!DB.me&&DB.me.role!=='staff';},
   btn(){return this.can()?'<button class="ibtn icb" id="xlBtn" title="엑셀로 받기" aria-label="엑셀로 받기"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#1d7a46"/><path d="M3 9h18M3 15h18M9 3v18" stroke="#fff" stroke-width="1.3" opacity=".55"/><path d="M12.2 8.2l5 7.6M17.2 8.2l-5 7.6" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg></button>':'';},
   bind(v,fn){const b=$('#xlBtn',v);if(!b)return;b.onclick=async()=>{const t=b.textContent;b.disabled=true;b.textContent='만드는 중…';try{await Saver.flush();if(!window.XTPL)await FB.loadScript('xlsx-templates.js');await fn();toast('엑셀 파일을 만들었습니다.');}catch(e){console.error(e);toast('엑셀 만들기 실패: '+e.message,4000);}b.disabled=false;b.textContent=t;};},
   ymL(ym){return `${ym.slice(0,4)}년 ${+ym.slice(5)}월`;},
