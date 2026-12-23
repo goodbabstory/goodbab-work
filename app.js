@@ -839,7 +839,7 @@ function projectsView() {
   const row = (p, join) => ui.projView === "grid"
     ? `<div class="pcard" style="--c:${p.color}" data-act="go" data-h="#/project/${p.id}"><div class="row">${join ? '<span style="height:26px"></span>' : starBtn(p)}<span class="grow"></span>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}</div>
       <div class="pname">${esc(p.name)}</div>
-      <div class="row pfoot"><span style="display:grid;width:15px">${ic("user")}</span>${(p.members || []).length}<span class="grow"></span>${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : `<span title="${p.open ? "회사 공개" : "비공개"}" style="display:grid;width:17px">${ic(p.open ? "building" : "lock")}</span>`}</div></div>`
+      ${p.lastAt ? `<div class="plast">${ago(p.lastAt)} 업데이트</div>` : ""}<div class="row pfoot"><span class="pav">${(p.members || []).slice(0, 4).map((u) => avatar(u, "sm")).join("")}</span>${(p.members || []).length > 4 ? `<span class="pmore">+${p.members.length - 4}</span>` : ""}<span class="grow"></span>${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : `<span title="${p.open ? "회사 공개" : "비공개"}" style="display:grid;width:17px">${ic(p.open ? "building" : "lock")}</span>`}</div></div>`
     : `<div class="proj-row"><span class="proj-sq" style="background:${p.color}"></span>${join ? "" : starBtn(p)}<a href="#/project/${p.id}" class="grow ellipsis"><span class="name">${esc(p.name)}</span> <span class="cnt">· ${(p.members || []).length}명</span></a>${unb[p.id] ? `<span class="cnt-b">${unb[p.id]}</span>` : ""}${p.open ? "" : `<span class="muted hide-m" title="비공개" style="display:grid;width:18px">${ic("lock")}</span>`}${join ? `<button class="btn sm" data-act="joinProject" data-id="${p.id}">참여하기</button>` : ""}</div>`;
   const wrap = (list, join) => (ui.projView === "grid" ? `<div class="pgrid">${list.map((p) => row(p, join)).join("")}</div>` : list.map((p) => row(p, join)).join(""));
   return `<div class="page" style="max-width:1200px">
@@ -894,10 +894,10 @@ function projectView(pid) {
   }
   const ms = (p.members || []);
   return `<div class="page">
-    <div class="proj-head"><span class="big-sq" style="background:${p.color}"></span>${member ? starBtn(p) : ""}
-      <div class="grow" style="min-width:0"><h1>${esc(p.name)} <span class="chip ${p.open ? "good" : "gray"} hide-m" style="vertical-align:middle">${p.open ? "회사 공개" : "비공개"}</span></h1>${p.desc ? `<p class="proj-desc">${esc(p.desc)}</p>` : ""}</div>
+    <div class="proj-head"><span class="big-sq" style="background:${p.color}">${ic(p.open ? "building" : "lock")}</span>
+      <div class="grow ph-t" style="min-width:0"><h1>${member ? starBtn(p) : ""}<span class="ph-n">${esc(p.name)}</span> <span class="chip ${p.open ? "good" : "gray"} hide-m" style="vertical-align:middle">${p.open ? "회사 공개" : "비공개"}</span></h1>${p.desc ? `<p class="proj-desc">${esc(p.desc)}</p>` : ""}</div>
       <button class="mstack hide-m" data-act="projMembers" data-id="${p.id}">${ms.slice(0, 3).map((u) => avatar(u, "sm")).join("")}${ms.length > 3 ? `<span class="muted" style="font-size:12px;margin-left:4px">+${ms.length - 3}</span>` : ""}<span style="display:grid;width:16px;margin-left:4px;color:var(--muted)">${ic("chev")}</span></button>
-      ${member && !isGuest() ? `<button class="btn primary" data-act="invite" data-id="${p.id}">${ic("plus")} 초대하기</button>${isManager(p) ? `<button class="icon-btn" data-act="editProject" data-id="${p.id}" title="프로젝트 설정 (프로젝트 관리자만)">${ic("more")}</button>` : ""}` : ""}</div>
+      ${member && !isGuest() ? `<button class="btn primary ph-inv" data-act="invite" data-id="${p.id}" title="초대하기">${ic("plus")}<span class="lbl"> 초대하기</span></button>${isManager(p) ? `<button class="icon-btn" data-act="editProject" data-id="${p.id}" title="프로젝트 설정 (프로젝트 관리자만)">${ic("more")}</button>` : ""}` : ""}</div>
     <div class="tabs">${tabs.filter(([k]) => member || k === "feed").map(([k, t]) => `<button class="${ui.projTab === k ? "on" : ""} ${k === "members" ? "hide-pc" : ""}" data-act="projTab" data-v="${k}">${t}${k === "tasks" ? ` <span class="muted">${posts.filter((x) => x.kind === "task").length}</span>` : k === "noti" && pn.filter((it) => !isRead(it)).length ? ` <span class="cnt-b">${pn.filter((it) => !isRead(it)).length}</span>` : ""}</button>`).join("")}</div>
     <div class="proj-layout"><div>${body}</div>
       <aside class="card member-panel hide-m"><div class="card-head"><h3>구성원 ${ms.length}</h3></div><div class="card-body">${memberList(p)}</div>
@@ -909,7 +909,8 @@ function feedRow(x) {
   const un = NOTI.reads && !isRead({ key: "p_" + x.id, at: x.at }) && x.author !== ME.uid;
   return `<div class="frow ${un ? "unread" : ""}" data-act="openPost" data-id="${x.id}"><span class="fic">${ic(x.kind === "task" ? "task" : x.kind === "event" ? "cal" : "text")}</span>
     <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.files || []).length ? ` <span class="muted" style="font-weight:400" title="첨부 ${x.files.length}개">📎${x.files.length}</span>` : ""}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>` : ""}</div>
-    <div class="fs">${esc(uName(x.author))} ${fmtTime(x.at)}</div></div></div>`;
+    <div class="fs hide-pc">${esc(uName(x.author))} · ${fmtTime(x.at)}</div></div>
+    <span class="fa hide-m">${avatar(x.author, "sm")}<span class="ellipsis">${esc(uName(x.author))}</span></span><span class="fd hide-m">${fmtTime(x.at)}</span></div>`;
 }
 function postModal(x) {
   return `<div class="modal-head"><h3 class="ellipsis">${esc((D.projects[x.projectId] || {}).name || "")}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body" id="post-modal">${postView(x)}</div>`;
