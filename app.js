@@ -68,6 +68,13 @@ const AV_COLORS = ["#1f9d55", "#f07c1a", "#7c3aed", "#0ea5e9", "#db2777", "#2563
 const ROLE_L = { admin: "관리자", exec: "임원", staff: "직원", guest: "외부" };
 const STATUS = ["요청", "진행", "완료", "보류"];
 const STATUS_CHIP = { 요청: "gray", 진행: "accent", 완료: "good", 보류: "warn" };
+const PRIO = ["긴급", "높음", "보통", "낮음"]; const PRIO_CHIP = { 긴급: "bad", 높음: "warn", 보통: "gray", 낮음: "gray" };
+const prioChip = (x) => (x.kind === "task" && x.prio && x.prio !== "보통" ? `<span class="chip ${PRIO_CHIP[x.prio]} prio">${x.prio === "긴급" ? "🔥 " : ""}${esc(x.prio)}</span>` : "");
+// 반응 (좋아요 / 확인했어요) · 보관함
+const REACTS = [["like", "👍", "좋아요"], ["check", "✅", "확인했어요"]];
+const RX_FIELD = { like: "likes", check: "checks" };
+const reactUsers = (x, k) => Object.entries(x[RX_FIELD[k]] || {}).filter(([, v]) => v).map(([u]) => u);
+const isSaved = (id) => !!(((NOTI.reads || {}).bm || {})[id]);
 
 // ─────────────────────────────────────────────
 // 데이터: 화면은 항상 D(메모리)만 보고 그려요. 저장은 Store가 맡아요.
@@ -487,7 +494,7 @@ function markRead(keys) {
   const now = Date.now(); NOTI.reads.r = { ...(NOTI.reads.r || {}) }; keys.forEach((k) => { NOTI.reads.r[k] = now; });
   Store.reads(Object.fromEntries(keys.map((k) => ["r." + k, now])));
 }
-function markAllRead() { NOTI.reads = { allAt: Date.now(), r: {} }; Store.reads({ allAt: NOTI.reads.allAt, r: {} }, true); }
+function markAllRead() { const keep = {}; ["bm", "favForms", "myLine"].forEach((k) => { if (NOTI.reads && NOTI.reads[k] !== undefined) keep[k] = NOTI.reads[k]; }); NOTI.reads = { allAt: Date.now(), r: {}, ...keep }; Store.reads(clean(NOTI.reads), true); }
 // 새로 들어온 알림: "새 글 업데이트" 표시 + PC·휴대폰 알림창
 function checkNew() {
   if (!ME || !NOTI.reads) return;
@@ -612,7 +619,7 @@ const NAV = [
   { k: "approval", t: "전자결재", i: "appr", h: "#/approval" },
   { k: "chat", t: "채팅", i: "chat", h: "#/chat" },
 ];
-const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색", worklog: "업무일지" };
+const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", saved: "내 보관함", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색", worklog: "업무일지" };
 const worklogLink = (cls, inner) => (isGuest() ? "" : `<a class="${cls}" href="#/worklog">${inner}</a>`);
 const navOn = (k, r) => (r.name === k || (k === "projects" && r.name === "project") ? "on" : "");
 
@@ -707,6 +714,7 @@ function sideView(r) {
       ${item("#/", "home", "대시보드", r.name === "home")}
       ${item("#/projects", "folder", "내 프로젝트", r.name === "projects")}
       ${item("#/tasks", "list", "전체 업무", r.name === "tasks")}
+      ${item("#/saved", "pin", "내 보관함", r.name === "saved")}
       ${item("#/sales", "sales", "금일 매출", r.name === "sales")}
       ${item("#/calendar", "cal", "캘린더", r.name === "calendar")}
       ${item("#/approval", "appr", "전자결재", r.name === "approval", apprCount ? `<span class="chip bad">${apprCount}</span>` : "")}
@@ -759,6 +767,7 @@ function pageView(r) {
     case "chat": return chatView();
     case "more": return moreView();
     case "search": return searchView();
+    case "saved": return savedView();
     default: return `<div class="empty">페이지를 찾을 수 없어요. <a class="link" href="#/">홈으로</a></div>`;
   }
 }
@@ -908,9 +917,27 @@ function projectView(pid) {
 function feedRow(x) {
   const un = NOTI.reads && !isRead({ key: "p_" + x.id, at: x.at }) && x.author !== ME.uid;
   return `<div class="frow ${un ? "unread" : ""}" data-act="openPost" data-id="${x.id}"><span class="fic">${ic(x.kind === "task" ? "task" : x.kind === "event" ? "cal" : "text")}</span>
-    <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.files || []).length ? ` <span class="muted" style="font-weight:400" title="첨부 ${x.files.length}개">📎${x.files.length}</span>` : ""}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>` : ""}</div>
+    <div class="grow" style="min-width:0"><div class="ft ellipsis">${x.pinned ? "📌 " : ""}${kindChip(x)} ${esc(x.title || String(x.body).slice(0, 60))}${(x.files || []).length ? ` <span class="muted" style="font-weight:400" title="첨부 ${x.files.length}개">📎${x.files.length}</span>` : ""}${(x.comments || []).length ? ` <span class="muted" style="font-weight:400">[${x.comments.length}]</span>` : ""}${x.kind === "task" ? ` <span class="chip ${STATUS_CHIP[x.status]}" style="font-size:11px">${esc(x.status)}</span>${prioChip(x)}` : ""}${reactUsers(x, "like").length ? ` <span class="muted" style="font-weight:400;font-size:12.5px">👍${reactUsers(x, "like").length}</span>` : ""}${reactUsers(x, "check").length ? ` <span class="muted" style="font-weight:400;font-size:12.5px">✅${reactUsers(x, "check").length}</span>` : ""}</div>
     <div class="fs hide-pc">${esc(uName(x.author))} · ${fmtTime(x.at)}</div></div>
     <span class="fa hide-m">${avatar(x.author, "sm")}<span class="ellipsis">${esc(uName(x.author))}</span></span><span class="fd hide-m">${fmtTime(x.at)}</span></div>`;
+}
+function editPostView(x) {
+  const p = D.projects[x.projectId] || {}; const opt = (list, v) => list.map((o) => `<option value="${esc(o[0])}" ${o[0] === v ? "selected" : ""}>${esc(o[1])}</option>`).join("");
+  return `<div class="modal-head"><h3>${x.kind === "task" ? "업무" : x.kind === "event" ? "일정" : "글"} 수정</h3><button class="icon-btn" data-act="closeModal">✕</button></div>
+  <form class="modal-body" data-form="editPost" data-id="${x.id}">
+    <div class="field"><label>제목</label><input name="title" value="${esc(x.title || "")}" placeholder="${x.kind === "post" ? "제목 (선택)" : "제목"}"></div>
+    <div class="field"><label>내용</label><textarea name="body" rows="8" data-mention>${esc(x.body || "")}</textarea></div>
+    ${x.kind === "task" ? `<div class="grid2"><div class="field"><label>담당자</label><select name="assignee"><option value="">담당자 없음</option>${opt((p.members || []).map((u) => [u, uName(u)]), x.assignee)}</select></div><div class="field"><label>우선순위</label><select name="prio">${opt(PRIO.map((v) => [v, v]), x.prio || "보통")}</select></div></div><div class="field"><label>마감일</label><input type="date" name="due" value="${esc(x.due || "")}"></div>` : ""}
+    ${x.kind === "event" ? `<div class="grid2"><div class="field"><label>날짜</label><input type="date" name="date" value="${esc(x.date || "")}"></div><div class="field"><label>시간</label><input type="time" name="time" value="${esc(x.time || "")}"></div></div>` : ""}
+    <div class="row" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">저장</button></div>
+  </form>`;
+}
+function savedView() {
+  const bm = (NOTI.reads || {}).bm || {};
+  const list = Object.entries(bm).filter(([id, t]) => t && D.posts[id] && canSee(D.projects[D.posts[id].projectId] || {})).sort((a, b) => b[1] - a[1]).map(([id]) => D.posts[id]);
+  return `<div class="page" style="max-width:960px"><div class="page-head"><h1>내 보관함</h1></div>
+    <p class="muted" style="margin:-6px 0 14px;font-size:13.5px">글에서 🔖 보관을 누르면 여기에 모여요. 나만 볼 수 있어요.</p>
+    ${list.length ? `<div class="card flist">${list.map((x) => feedRow(x).replace('<div class="fs hide-pc">', `<div class="fs hide-pc">${esc((D.projects[x.projectId] || {}).name || "")} · `).replace('<span class="fa hide-m">', `<span class="fproj hide-m ellipsis">${esc((D.projects[x.projectId] || {}).name || "")}</span><span class="fa hide-m">`)).join("")}</div>` : '<div class="empty">아직 보관한 글이 없어요</div>'}</div>`;
 }
 function postModal(x) {
   return `<div class="modal-head"><h3 class="ellipsis">${esc((D.projects[x.projectId] || {}).name || "")}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body" id="post-modal">${postView(x)}</div>`;
@@ -934,7 +961,7 @@ function composerView(p) {
     <div class="composer-body">
       <input class="ttl" id="d-title" data-bind="title" name="title" placeholder="${t === "post" ? "제목 (선택)" : t === "task" ? "업무 제목" : "일정 제목"}" value="${esc(dr.title || "")}" autocomplete="off">
       <textarea id="d-body" data-bind="body" data-mention name="body" rows="3" placeholder="${t === "post" ? "여기에 내용을 작성해 주세요" : "내용 (선택)"}">${esc(dr.body || "")}</textarea>
-      ${t === "task" ? `<div class="composer-extra"><select class="input" id="d-assignee" data-bind="assignee" name="assignee"><option value="">담당자 선택</option>${memberOpts}</select><label class="row muted" style="font-size:13px">마감일 <input class="input" type="date" id="d-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label></div>` : ""}
+      ${t === "task" ? `<div class="composer-extra"><select class="input" id="d-assignee" data-bind="assignee" name="assignee"><option value="">담당자 선택</option>${memberOpts}</select><select class="input" id="d-prio" data-bind="prio" name="prio" title="우선순위">${PRIO.map((v) => `<option ${(dr.prio || "보통") === v ? "selected" : ""}>${v}</option>`).join("")}</select><label class="row muted" style="font-size:13px">마감일 <input class="input" type="date" id="d-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label></div>` : ""}
       ${t === "event" ? `<div class="composer-extra"><input class="input" type="date" id="d-date" data-bind="date" name="date" value="${esc(dr.date || TODAY())}" required><input class="input" type="time" id="d-time" data-bind="time" name="time" value="${esc(dr.time || "")}"></div>` : ""}
     </div>
     ${(ui.attach || []).length ? `<div class="att-pick">${ui.attach.map((f, i) => `<span class="chip">${fileIc(f)} ${esc(f.name)} <span class="muted">${fsize(f.size)}</span><button type="button" class="link" style="color:var(--muted)" data-act="unattach" data-v="${i}">✕</button></span>`).join("")}</div>` : ""}
@@ -948,14 +975,15 @@ function postView(x) {
   let meta = "";
   if (x.kind === "task") {
     meta = `<div class="post-meta"><div class="status-btns">${STATUS.map((s) => `<button class="${x.status === s ? "on" : ""}" data-act="taskStatus" data-id="${x.id}" data-v="${s}">${s}</button>`).join("")}</div>
-      ${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>`;
+      ${prioChip(x)}${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>`;
   } else if (x.kind === "event") {
     meta = `<div class="post-meta"><span class="chip" style="color:#3156b5;border-color:#c9d6f5">📅 ${x.date ? fmtDate(x.date) : ""} ${esc(x.time || "")}</span></div>`;
   }
   return `<article class="card post" id="post-${x.id}">
-    <div class="post-top">${avatar(x.author)}<div class="grow"><div class="who">${esc(uName(x.author))}</div><div class="when">${fmtTime(x.at)}</div></div>${x.pinned ? `<span class="chip warn">📌 고정</span>` : ""}${kindChip(x)}</div>
+    <div class="post-top">${avatar(x.author)}<div class="grow"><div class="who">${esc(uName(x.author))}</div><div class="when">${fmtTime(x.at)}${x.editedAt ? ' <span class="muted">· 수정됨</span>' : ""}</div></div>${x.pinned ? `<span class="chip warn">📌 고정</span>` : ""}${kindChip(x)}</div>
     ${x.title ? `<h3>${esc(x.title)}</h3>` : ""}${x.body ? `<div class="body">${fmtText(x.body)}</div>` : ""}${filesView(x.files)}${meta}
-    <div class="post-actions"><button data-act="toggleComments" data-id="${x.id}">💬 댓글 ${cs.length}</button><button data-act="pinPost" data-id="${x.id}">${x.pinned ? "고정 해제" : "📌 상단고정"}</button>${canEdit ? `<button data-act="delPost" data-id="${x.id}" style="margin-left:auto">삭제</button>` : ""}</div>
+    <div class="reacts">${REACTS.map(([k, e, l]) => { const us = reactUsers(x, k); const on = us.includes(ME.uid); return `<button class="rx ${on ? "on" : ""}" data-act="react" data-id="${x.id}" data-v="${k}" title="${esc(us.map(uName).join(", ") || l)}">${e} ${l}${us.length ? ` <b>${us.length}</b>` : ""}</button>`; }).join("")}${reactUsers(x, "check").length ? `<span class="rx-who">확인: ${reactUsers(x, "check").map((u) => esc(uName(u))).join(", ")}</span>` : ""}</div>
+    <div class="post-actions"><button data-act="toggleComments" data-id="${x.id}">💬 댓글 ${cs.length}</button><button data-act="pinPost" data-id="${x.id}">${x.pinned ? "고정 해제" : "📌 상단고정"}</button><button data-act="savePost" data-id="${x.id}" class="${isSaved(x.id) ? "on" : ""}">${isSaved(x.id) ? "🔖 보관됨" : "🔖 보관"}</button>${canEdit ? `<button data-act="editPost" data-id="${x.id}" style="margin-left:auto">수정</button><button data-act="delPost" data-id="${x.id}">삭제</button>` : ""}</div>
     ${`<div class="comments" ${open ? "" : "hidden"}>${cs.map((c) => `<div class="comment">${avatar(c.uid, "sm")}<div class="grow"><b>${esc(uName(c.uid))}</b><span>${fmtText(c.text)}</span><div class="muted" style="font-size:11.5px">${fmtTime(c.at)}</div></div>${c.uid === ME.uid ? `<button class="link" style="color:var(--muted);font-weight:400" data-act="delComment" data-id="${x.id}" data-cid="${c.id}">삭제</button>` : ""}</div>`).join("")}
       <form class="comment-form" data-form="comment" data-id="${x.id}"><input id="cm-${x.id}" name="text" placeholder="댓글을 입력하세요 (@로 멘션)" autocomplete="off" data-mention data-pid="${x.projectId}"><button class="btn sm">등록</button></form></div>`}
   </article>`;
@@ -968,7 +996,7 @@ function taskTable(list, showProject) {
   return `<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><div class="seg">${[["all", "전체"], ...STATUS.map((s) => [s, s])].map(([k, l]) => `<button class="${f === k ? "on" : ""}" data-act="taskFilter" data-v="${k}">${l} ${k === "all" ? list.length : list.filter((x) => x.status === k).length}</button>`).join("")}</div></div>
   <div class="card table-wrap"><table class="task-table"><thead><tr><th>상태</th><th>업무</th>${showProject ? '<th class="hide-m">프로젝트</th>' : ""}<th>담당자</th><th class="hide-m">마감일</th></tr></thead><tbody>
   ${rows.map((x) => `<tr><td><select class="input" style="padding:4px 6px;width:auto;font-size:13px" data-act-change="taskStatus" data-id="${x.id}">${STATUS.map((s) => `<option ${x.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
-    <td><a href="#/project/${x.projectId}" style="font-weight:600">${esc(x.title)}</a><div class="muted hide-pc" style="font-size:12px">${x.due ? "마감 " + fmtDate(x.due) : ""}</div></td>
+    <td>${prioChip(x)}<a href="#/project/${x.projectId}" style="font-weight:600">${esc(x.title)}</a><div class="muted hide-pc" style="font-size:12px">${x.due ? "마감 " + fmtDate(x.due) : ""}</div></td>
     ${showProject ? `<td class="hide-m"><span class="row" style="gap:6px"><span class="dot" style="background:${(D.projects[x.projectId] || {}).color}"></span><span class="ellipsis" style="max-width:220px">${esc((D.projects[x.projectId] || {}).name || "")}</span></span></td>` : ""}
     <td>${x.assignee ? `<span class="row" style="gap:6px">${avatar(x.assignee, "sm")}<span class="hide-m">${esc(uName(x.assignee))}</span></span>` : '<span class="muted">-</span>'}</td>
     <td class="hide-m ${x.due && x.due < TODAY() && x.status !== "완료" ? "" : ""}" style="${x.due && x.due < TODAY() && x.status !== "완료" ? "color:var(--bad);font-weight:700" : ""}">${x.due ? fmtDate(x.due) : "-"}</td></tr>`).join("") || `<tr><td colspan="5"><div class="empty">업무가 없어요</div></td></tr>`}
@@ -1511,6 +1539,7 @@ function moreView() {
       ${isGuest() ? "" : item("#/sales", "sales", "금일 매출")}
       ${isGuest() ? "" : item("#/calendar", "cal", "캘린더")}
       ${isGuest() ? "" : item("#/tasks", "list", "전체 업무")}
+      ${item("#/saved", "pin", "내 보관함")}
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리") : ""}
     </div>
     <div class="card card-body" style="margin-top:12px;padding-top:4px">
@@ -1862,6 +1891,17 @@ const A = {
   taskStatus: (el) => Store.patch("posts", el.dataset.id, { status: el.dataset.v || el.value }),
   taskFilter: (el) => { ui.taskFilter = el.dataset.v; schedule(); },
   myTaskOnly: (el) => { ui.myTaskOnly = el.dataset.v === "1"; schedule(); },
+  react: (el) => {
+    const x = D.posts[el.dataset.id]; if (!x) return; const fld = RX_FIELD[el.dataset.v]; const nv = (x[fld] || {})[ME.uid] ? null : Date.now();
+    x[fld] = { ...(x[fld] || {}), [ME.uid]: nv }; schedule();
+    if (MODE === "fb") Store.patch("posts", x.id, { [fld + "." + ME.uid]: nv }); else Store.patch("posts", x.id, { [fld]: x[fld] });
+  },
+  savePost: (el) => {
+    const id = el.dataset.id; const r = NOTI.reads || (NOTI.reads = { allAt: 0, r: {} }); r.bm = { ...(r.bm || {}) };
+    const on = !r.bm[id]; if (on) r.bm[id] = Date.now(); else delete r.bm[id];
+    Store.reads(MODE === "fb" ? { ["bm." + id]: on ? r.bm[id] : 0 } : {}); toast(on ? "보관함에 담았어요" : "보관함에서 뺐어요"); schedule();
+  },
+  editPost: (el) => { const x = D.posts[el.dataset.id]; if (!x) return; openModal(editPostView(x)); },
   pinPost: (el) => { const x = D.posts[el.dataset.id]; Store.patch("posts", x.id, { pinned: !x.pinned }); },
   delPost: (el) => {
     if (!confirm("글을 삭제할까요?")) return; const x = D.posts[el.dataset.id];
@@ -2027,7 +2067,7 @@ const F = {
     if (k === "post" && !title && !body && !att.length) return toast("내용을 적어 주세요");
     if (k !== "post" && !title) return toast("제목을 적어 주세요");
     const x = { projectId: f.dataset.id, kind: k, title, body, author: ME.uid, at: Date.now(), pinned: !!fd.get("pinned"), comments: [] };
-    if (k === "task") Object.assign(x, { status: "요청", assignee: fd.get("assignee") || "", due: fd.get("due") || "" });
+    if (k === "task") Object.assign(x, { status: "요청", assignee: fd.get("assignee") || "", due: fd.get("due") || "", prio: fd.get("prio") || "보통" });
     if (k === "event") Object.assign(x, { date: fd.get("date") || TODAY(), time: fd.get("time") || "" });
     const postId = rid();
     if (att.length) {
@@ -2037,7 +2077,16 @@ const F = {
       ui.posting = false;
     }
     Store.put("posts", postId, x); Store.patch("projects", f.dataset.id, { lastAt: Date.now() });
-    ui.draft = {}; ui.attach = []; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = ""; }); toast("올렸어요"); schedule();
+    ui.draft = {}; ui.attach = []; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = el.dataset.bind === "prio" ? "보통" : ""; }); toast("올렸어요"); schedule();
+  },
+  editPost: (f) => {
+    const x = D.posts[f.dataset.id]; if (!x) return closeModal(); const fd = new FormData(f);
+    const title = (fd.get("title") || "").trim(), body = (fd.get("body") || "").trim();
+    if (x.kind !== "post" && !title) return toast("제목을 적어 주세요");
+    const p = { title, body, editedAt: Date.now() };
+    if (x.kind === "task") Object.assign(p, { assignee: fd.get("assignee") || "", due: fd.get("due") || "", prio: fd.get("prio") || "보통" });
+    if (x.kind === "event") Object.assign(p, { date: fd.get("date") || x.date, time: fd.get("time") || "" });
+    Store.patch("posts", x.id, p); Object.assign(x, p); closeModal(); toast("수정했어요"); schedule();
   },
   comment: (f) => {
     const text = f.text.value.trim(); if (!text) return; const x = D.posts[f.dataset.id];

@@ -684,3 +684,15 @@ html.wl-on .shell .dropdown { z-index: 40; }
 .aw-rowbtns .muted { font-size: 12px; margin-left: 4px; }
 .paper-t.rows td.del button { font-size: 15px; padding: 4px 6px; border-radius: 6px; }
 .paper-t.rows td.del button:hover { background: #fdeceb; color: var(--bad, #d14343) !important; }
+
+/* ── v0.39 반응·보관함·우선순위 ── */
+.reacts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.rx { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 11px; font-size: 13px; color: #5d5550; cursor: pointer; }
+.rx:hover { border-color: #d9cdc4; }
+.rx.on { background: var(--accent-soft); border-color: #e5c3b2; color: var(--accent); font-weight: 600; }
+.rx b { margin-left: 2px; }
+.rx-who { font-size: 12.5px; color: var(--muted); margin-left: 4px; }
+.post-actions button.on { color: var(--accent); }
+.post .reacts + .post-actions { margin-top: 10px; }
+.chip.prio { font-size: 11px; margin-right: 4px; }
+.frow .fproj { width: 150px; flex: none; font-size: 12.5px; color: var(--muted); }
