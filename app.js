@@ -619,7 +619,7 @@ const NAV = [
   { k: "approval", t: "전자결재", i: "appr", h: "#/approval" },
   { k: "chat", t: "채팅", i: "chat", h: "#/chat" },
 ];
-const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", saved: "내 보관함", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색", worklog: "업무일지" };
+const TITLES = { admin: "직원 관리", join: "가입", home: "홈", projects: "내 프로젝트", project: "프로젝트", tasks: "전체 업무", saved: "내 보관함", mentions: "나를 언급한 글", files: "전체 파일", sales: "금일 매출", calendar: "캘린더", approval: "전자결재", chat: "채팅", more: "더보기", search: "검색", worklog: "업무일지" };
 const worklogLink = (cls, inner) => (isGuest() ? "" : `<a class="${cls}" href="#/worklog">${inner}</a>`);
 const navOn = (k, r) => (r.name === k || (k === "projects" && r.name === "project") ? "on" : "");
 
@@ -714,7 +714,9 @@ function sideView(r) {
       ${item("#/", "home", "대시보드", r.name === "home")}
       ${item("#/projects", "folder", "내 프로젝트", r.name === "projects")}
       ${item("#/tasks", "list", "전체 업무", r.name === "tasks")}
+      ${item("#/mentions", "chat", "나를 언급한 글", r.name === "mentions")}
       ${item("#/saved", "pin", "내 보관함", r.name === "saved")}
+      ${item("#/files", "file", "전체 파일", r.name === "files")}
       ${item("#/sales", "sales", "금일 매출", r.name === "sales")}
       ${item("#/calendar", "cal", "캘린더", r.name === "calendar")}
       ${item("#/approval", "appr", "전자결재", r.name === "approval", apprCount ? `<span class="chip bad">${apprCount}</span>` : "")}
@@ -768,6 +770,8 @@ function pageView(r) {
     case "more": return moreView();
     case "search": return searchView();
     case "saved": return savedView();
+    case "mentions": return mentionsView();
+    case "files": return allFilesView();
     default: return `<div class="empty">페이지를 찾을 수 없어요. <a class="link" href="#/">홈으로</a></div>`;
   }
 }
@@ -975,7 +979,7 @@ function postView(x) {
   let meta = "";
   if (x.kind === "task") {
     meta = `<div class="post-meta"><div class="status-btns">${STATUS.map((s) => `<button class="${x.status === s ? "on" : ""}" data-act="taskStatus" data-id="${x.id}" data-v="${s}">${s}</button>`).join("")}</div>
-      ${prioChip(x)}${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>`;
+      <label class="prog" title="진척도"><input type="range" min="0" max="100" step="10" value="${x.prog || (x.status === "완료" ? 100 : 0)}" data-act-change="taskProg" data-id="${x.id}"><span>${x.prog || (x.status === "완료" ? 100 : 0)}%</span></label>${prioChip(x)}${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>`;
   } else if (x.kind === "event") {
     meta = `<div class="post-meta"><span class="chip" style="color:#3156b5;border-color:#c9d6f5">📅 ${x.date ? fmtDate(x.date) : ""} ${esc(x.time || "")}</span></div>`;
   }
@@ -994,11 +998,12 @@ function taskTable(list, showProject) {
   const f = ui.taskFilter;
   const rows = list.filter((x) => f === "all" || x.status === f).sort((a, b) => (STATUS.indexOf(a.status) - STATUS.indexOf(b.status)) || (a.due || "9").localeCompare(b.due || "9"));
   return `<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><div class="seg">${[["all", "전체"], ...STATUS.map((s) => [s, s])].map(([k, l]) => `<button class="${f === k ? "on" : ""}" data-act="taskFilter" data-v="${k}">${l} ${k === "all" ? list.length : list.filter((x) => x.status === k).length}</button>`).join("")}</div></div>
-  <div class="card table-wrap"><table class="task-table"><thead><tr><th>상태</th><th>업무</th>${showProject ? '<th class="hide-m">프로젝트</th>' : ""}<th>담당자</th><th class="hide-m">마감일</th></tr></thead><tbody>
+  <div class="card table-wrap"><table class="task-table"><thead><tr><th>상태</th><th>업무</th>${showProject ? '<th class="hide-m">프로젝트</th>' : ""}<th>담당자</th><th class="hide-m">진척도</th><th class="hide-m">마감일</th></tr></thead><tbody>
   ${rows.map((x) => `<tr><td><select class="input" style="padding:4px 6px;width:auto;font-size:13px" data-act-change="taskStatus" data-id="${x.id}">${STATUS.map((s) => `<option ${x.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
     <td>${prioChip(x)}<a href="#/project/${x.projectId}" style="font-weight:600">${esc(x.title)}</a><div class="muted hide-pc" style="font-size:12px">${x.due ? "마감 " + fmtDate(x.due) : ""}</div></td>
     ${showProject ? `<td class="hide-m"><span class="row" style="gap:6px"><span class="dot" style="background:${(D.projects[x.projectId] || {}).color}"></span><span class="ellipsis" style="max-width:220px">${esc((D.projects[x.projectId] || {}).name || "")}</span></span></td>` : ""}
     <td>${x.assignee ? `<span class="row" style="gap:6px">${avatar(x.assignee, "sm")}<span class="hide-m">${esc(uName(x.assignee))}</span></span>` : '<span class="muted">-</span>'}</td>
+    <td class="hide-m"><span class="pbar"><i style="width:${x.prog || (x.status === "완료" ? 100 : 0)}%"></i></span><span class="muted" style="font-size:12px;margin-left:6px">${x.prog || (x.status === "완료" ? 100 : 0)}%</span></td>
     <td class="hide-m ${x.due && x.due < TODAY() && x.status !== "완료" ? "" : ""}" style="${x.due && x.due < TODAY() && x.status !== "완료" ? "color:var(--bad);font-weight:700" : ""}">${x.due ? fmtDate(x.due) : "-"}</td></tr>`).join("") || `<tr><td colspan="5"><div class="empty">업무가 없어요</div></td></tr>`}
   </tbody></table></div>`;
 }
@@ -1539,7 +1544,9 @@ function moreView() {
       ${isGuest() ? "" : item("#/sales", "sales", "금일 매출")}
       ${isGuest() ? "" : item("#/calendar", "cal", "캘린더")}
       ${isGuest() ? "" : item("#/tasks", "list", "전체 업무")}
+      ${item("#/mentions", "chat", "나를 언급한 글")}
       ${item("#/saved", "pin", "내 보관함")}
+      ${item("#/files", "file", "전체 파일")}
       ${isRealAdmin() ? item("#/admin", "users", "직원 관리") : ""}
     </div>
     <div class="card card-body" style="margin-top:12px;padding-top:4px">
@@ -1551,6 +1558,31 @@ function moreView() {
 }
 
 // ── 검색 ──
+// ── 나를 언급한 글 (플로우의 '언급') ──
+function mentionsView() {
+  const names = [...new Set([dn(ME), ME.name, firstName(dn(ME))].filter(Boolean))];
+  const hit = (t) => names.some((n) => new RegExp("(^|[\\s>(])@" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(String(t || "")));
+  const items = [];
+  visiblePosts().forEach((x) => {
+    if (x.author !== ME.uid && hit(x.body)) items.push({ x, uid: x.author, at: x.at, text: x.body, what: "글" });
+    (x.comments || []).forEach((c) => { if (c.uid !== ME.uid && hit(c.text)) items.push({ x, uid: c.uid, at: c.at, text: c.text, what: "댓글" }); });
+  });
+  items.sort((a, b) => b.at - a.at);
+  return `<div class="page" style="max-width:960px"><div class="page-head"><h1>나를 언급한 글</h1></div>
+    <p class="muted" style="margin:-6px 0 14px;font-size:13.5px">글이나 댓글에서 @${esc(firstName(dn(ME)))} 처럼 나를 부른 내용이 모여요.</p>
+    ${items.length ? `<div class="card flist">${items.slice(0, 200).map((it) => `<div class="frow" data-act="openPost" data-id="${it.x.id}">${avatar(it.uid, "sm")}<div class="grow" style="min-width:0"><div class="ft ellipsis" style="font-weight:500">${fmtText(String(it.text).slice(0, 140))}</div><div class="fs">${esc(uName(it.uid))}님의 ${it.what} · ${esc((D.projects[it.x.projectId] || {}).name || "")} · ${esc(it.x.title || "")}</div></div><span class="fd hide-m">${ago(it.at)}</span></div>`).join("")}</div>` : '<div class="empty">아직 나를 언급한 글이 없어요</div>'}</div>`;
+}
+// ── 전체 파일함 ──
+function allFilesView() {
+  const list = []; visiblePosts().forEach((x) => (x.files || []).forEach((f) => list.push({ f, x })));
+  list.sort((a, b) => b.x.at - a.x.at);
+  const q = (ui.fq || "").trim().toLowerCase(); const shown = q ? list.filter(({ f, x }) => (f.name + " " + ((D.projects[x.projectId] || {}).name || "")).toLowerCase().includes(q)) : list;
+  return `<div class="page" style="max-width:1100px"><div class="page-head"><h1>전체 파일</h1><span class="grow"></span><input class="input" id="fq" data-act-input="filesQ" value="${esc(ui.fq || "")}" placeholder="파일 이름, 프로젝트 검색" style="max-width:260px"></div>
+    ${shown.length ? `<div class="card table-wrap"><table class="task-table"><thead><tr><th>파일</th><th class="hide-m">프로젝트</th><th class="hide-m">올린 사람</th><th>날짜</th></tr></thead><tbody>
+    ${shown.slice(0, 300).map(({ f, x }) => `<tr><td><span class="row" style="gap:8px;min-width:0">${fileIc(f)}<a href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}" class="ellipsis" style="font-weight:600;max-width:420px">${esc(f.name)}</a><span class="muted" style="font-size:12px;flex:none">${fsize(f.size || 0)}</span></span></td>
+      <td class="hide-m"><span class="row" style="gap:6px"><span class="dot" style="background:${(D.projects[x.projectId] || {}).color}"></span><a class="ellipsis" style="max-width:220px" data-act="openPost" data-id="${x.id}">${esc((D.projects[x.projectId] || {}).name || "")}</a></span></td>
+      <td class="hide-m">${esc(uName(x.author))}</td><td class="muted" style="white-space:nowrap">${fmtTime(x.at)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">${q ? "찾는 파일이 없어요" : "아직 올린 파일이 없어요. 프로젝트 글쓰기 창의 📎 파일로 올려 보세요."}</div>`}</div>`;
+}
 function searchView() {
   const q = ui.q.trim().toLowerCase();
   const projs = q ? vis("projects").filter((p) => canSee(p) && (p.name + " " + (p.desc || "")).toLowerCase().includes(q)) : [];
@@ -1888,7 +1920,9 @@ const A = {
   projMembers: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 ${(p.members || []).length}</h3><button class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body">${memberList(p, true)}</div><div class="modal-foot">${isGuest() ? "" : `<button class="btn primary" data-act="invite" data-id="${p.id}">초대하기</button>`}</div>`); },
   projTab: (el) => { ui.projTab = el.dataset.v; schedule(); },
   compose: (el) => { ui.compose = el.dataset.v; schedule(); },
-  taskStatus: (el) => Store.patch("posts", el.dataset.id, { status: el.dataset.v || el.value }),
+  taskStatus: (el) => { const v = el.dataset.v || el.value; Store.patch("posts", el.dataset.id, v === "완료" ? { status: v, prog: 100 } : { status: v }); },
+  taskProg: (el) => { const n = Number(el.value); const x = D.posts[el.dataset.id]; const p = { prog: n }; if (x && n === 100 && x.status !== "완료") p.status = "완료"; else if (x && n > 0 && n < 100 && x.status === "요청") p.status = "진행"; Store.patch("posts", el.dataset.id, p); },
+  filesQ: (el) => { ui.fq = el.value; schedule(); },
   taskFilter: (el) => { ui.taskFilter = el.dataset.v; schedule(); },
   myTaskOnly: (el) => { ui.myTaskOnly = el.dataset.v === "1"; schedule(); },
   react: (el) => {
@@ -2160,6 +2194,7 @@ document.addEventListener("click", (ev) => {
   const fn = A[el.dataset.act]; if (fn) fn(el, ev);
 });
 document.addEventListener("change", (ev) => { const el = ev.target.closest("[data-act-change]"); if (el && A[el.dataset.actChange]) A[el.dataset.actChange](el, ev); });
+document.addEventListener("input", (ev) => { const ai = ev.target.dataset && ev.target.dataset.actInput; if (ai && A[ai]) A[ai](ev.target); });
 document.addEventListener("input", (ev) => { const b = ev.target.dataset && ev.target.dataset.bind; if (b) ui.draft[b] = ev.target.value; const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw) awSet(w, ev.target.value); });
 document.addEventListener("change", (ev) => { const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw && (ev.target.tagName === "SELECT" || ev.target.type === "radio")) awSet(w, ev.target.value); });
 document.addEventListener("submit", (ev) => { const f = ev.target.closest("[data-form]"); if (!f) return; ev.preventDefault(); const fn = F[f.dataset.form]; if (fn) fn(f); });
