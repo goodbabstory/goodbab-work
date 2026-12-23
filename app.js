@@ -1063,13 +1063,16 @@ function calendarView() {
 // 기본 양식. 관리자는 '전자결재 양식 등록'에서 양식을 더 만들 수 있어요 (work_forms)
 const FORMS = [
   { id: "draft", name: "기안지", desc: "일반 기안 (제목·상세내용)", kind: "memo", cat: "일반" },
-  { id: "memo", name: "품의서", desc: "품의서", kind: "memo", cat: "일반" },
-  { id: "expense", name: "지출결의서", desc: "자동 합계 (공급가액·부가세 따로 / 합산 금액)", kind: "expense", cat: "지출" },
-  { id: "purchase", name: "구매요청서", desc: "물품 구매 요청 (자동 합계)", kind: "purchase", cat: "지출" },
-  { id: "leave", name: "휴가 신청서", desc: "휴가, 연차 신청을 위한 양식", kind: "leave", cat: "인사" },
+  { id: "memo", name: "품의서", desc: "품의 내용 + 금액 내역 자동 합계", kind: "pumui", cat: "일반" },
+  { id: "expense", name: "지출결의서 (합계 금액)", desc: "부가세 포함 금액으로 적어요 · 자동 합계", kind: "expense", cat: "지출", vat: false },
+  { id: "expenseVat", name: "지출결의서 (공급가액·부가세 구분)", desc: "세금계산서처럼 공급가액·부가세를 나눠 적어요 · 자동 계산", kind: "expense", cat: "지출", vat: true },
+  { id: "purchase", name: "구매요청서 (합계 금액)", desc: "물품 구매 요청 · 자동 합계", kind: "purchase", cat: "지출", vat: false },
+  { id: "purchaseVat", name: "구매요청서 (공급가액·부가세 구분)", desc: "공급가액·부가세를 나눠 적는 구매 요청 · 자동 계산", kind: "purchase", cat: "지출", vat: true },
+  { id: "card", name: "법인카드 사용내역서", desc: "사용일·사용처·금액 · 자동 합계", kind: "card", cat: "지출", vat: false },
+  { id: "leave", name: "휴가 신청서", desc: "휴가, 연차 신청 · 휴가 일수 자동 계산", kind: "leave", cat: "인사" },
   { id: "report", name: "업무보고서", desc: "업무 보고", kind: "memo", cat: "일반" },
 ];
-const FORM_KINDS = { memo: "기안지 모양 (제목·상세내용)", expense: "지출결의서 모양 (내역·자동 합계)", purchase: "구매요청서 모양 (내역·자동 합계)", leave: "휴가 신청서 모양" };
+const FORM_KINDS = { memo: "기안지 모양 (제목·상세내용)", pumui: "품의서 모양 (내용 + 금액 내역·자동 합계)", expense: "지출결의서 모양 (내역·자동 합계)", purchase: "구매요청서 모양 (내역·자동 합계)", card: "카드 사용내역 모양 (사용일·사용처·금액·자동 합계)", leave: "휴가 신청서 모양" };
 const allForms = () => [...FORMS.map((f) => ({ ...f, builtin: true })), ...vis("forms").filter((f) => !f.off && f.id !== "_line" && f.name)];
 // 회사 기본 결재선: 예) 1차 상무님 결재 → 회계 담당 결재 확인. 대표님은 임원이라 '결재 문서 조회'에서 언제든 열람
 const baseLine = () => { const x = D.forms._line; return x && (x.line || []).length ? x : null; };
@@ -1077,13 +1080,22 @@ const formOf = (id) => allForms().find((f) => f.id === id) || FORMS[0];
 const LEAVE_KINDS = ["휴가", "연차", "반차", "출산", "경조사", "기타"];
 const n0 = (v) => num(v);
 const money = (n) => Math.round(n || 0).toLocaleString("ko-KR");
-const isMoneyKind = (k) => k === "expense" || k === "purchase" || k === "expenseManual";
-// 한 줄 계산: 공급가액 = 수량×단가, 부가세 = 10% (직접 고치면 그 값), 합계 = 공급가액+부가세 / 합산 모드는 금액 = 수량×단가
+const isMoneyKind = (k) => ["expense", "purchase", "expenseManual", "card", "pumui"].includes(k);
+// 한 줄 계산 (자동)
+//  · 수량×단가 → 금액. 수량을 비우면 1개로 봐요
+//  · 금액(합계)만 적어도 돼요. 부가세 구분 양식이면 합계에서 공급가액(÷1.1)·부가세를 자동으로 나눠요
+//  · 부가세 칸을 직접 고치면 그 값 (면세는 0)
+const hasV = (v) => v !== undefined && v !== "" && v !== null;
 function rowCalc(r, vatMode, kind) {
   if (kind === "expenseManual") { const t = n0(r.amount); return { supply: t, vat: 0, total: t, autoVat: 0 }; }
-  const supply = n0(r.qty) * n0(r.price);
-  if (!vatMode) return { supply, vat: 0, total: supply, autoVat: 0 };
-  const autoVat = Math.round(supply * 0.1); const vat = r.vat !== undefined && r.vat !== "" && r.vat !== null ? n0(r.vat) : autoVat;
+  const qty = !hasV(r.qty) && hasV(r.price) ? 1 : n0(r.qty);
+  const byQty = hasV(r.price) ? qty * n0(r.price) : 0;
+  if (!vatMode) { const t = hasV(r.gross) ? n0(r.gross) : byQty; return { supply: t, vat: 0, total: t, autoVat: 0 }; }
+  if (hasV(r.gross) && !hasV(r.price)) {
+    const total = n0(r.gross); const s0 = Math.round(total / 1.1); const autoVat = total - s0; const vat = hasV(r.vat) ? n0(r.vat) : autoVat;
+    return { supply: total - vat, vat, total, autoVat };
+  }
+  const supply = byQty; const autoVat = Math.round(supply * 0.1); const vat = hasV(r.vat) ? n0(r.vat) : autoVat;
   return { supply, vat, total: supply + vat, autoVat };
 }
 function apprCalc(kind, rows, vatMode) {
@@ -1118,33 +1130,40 @@ function apprPaper(kind, d, rows, edit, meta) {
   const title = `<tr><th>제목</th><td colspan="4">${fld("title", "제목 입력")}</td></tr>`;
   let html = "";
   if (isMoneyKind(kind)) {
-    const vat = kind !== "expenseManual" && !!d.vatMode; const pur = kind === "purchase"; const tot = apprCalc(kind, rows, vat);
+    const vat = kind !== "expenseManual" && kind !== "card" && !!d.vatMode; const pur = kind === "purchase", card = kind === "card", pum = kind === "pumui"; const tot = apprCalc(kind, rows, vat);
     const shown = edit ? rows : rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null));
     const numIn = (i, k, ph) => `<input class="pin num" data-aw="rows.${i}.${k}" value="${esc(rows[i][k] ?? "")}" inputmode="numeric" placeholder="${ph}">`;
-    const txt = (i, k, ph) => (edit ? `<input class="pin" data-aw="rows.${i}.${k}" value="${esc(rows[i][k] || "")}" placeholder="${ph}">` : esc(rows[i][k] || ""));
-    const head = vat ? ["항목", "수량", "단가", "공급가액", "부가세", "합계금액", "비고"] : ["항목", "수량", "단가", "금액(원)", "비고"];
-    if (pur) head[0] = "품명";
+    const txt = (i, k, ph, type) => (edit ? `<input class="pin" data-aw="rows.${i}.${k}" value="${esc(rows[i][k] || "")}" placeholder="${ph}" ${type ? `type="${type}"` : ""}>` : esc(card && k === "date" && rows[i][k] ? fmtDate(rows[i][k]) : rows[i][k] || ""));
+    // 합계 칸: 편집할 때는 입력칸(비워 두면 자동 계산값이 흐리게 보여요), 볼 때는 숫자
+    const grossIn = (i, c) => (edit ? `<input class="pin num b" data-aw="rows.${i}.gross" data-aw-sum="${i}" value="${esc(rows[i].gross ?? "")}" inputmode="numeric" placeholder="${money(c.total)}" title="금액만 알면 여기에 바로 적어도 돼요">` : money(c.total));
+    const item0 = pur ? "품명" : "항목";
+    const head = card ? ["사용일", "사용처", "내용", "금액(원)", "비고"] : vat ? [item0, "수량", "단가", "공급가액", "부가세", "합계금액", "비고"] : [item0, "수량", "단가", "금액(원)", "비고"];
     const body = shown.map((r, i0) => {
       const i = edit ? i0 : rows.indexOf(r); const c = rowCalc(r, vat, kind);
-      const q = edit ? numIn(i, "qty", "수량") : money(n0(r.qty)); const pr = edit ? numIn(i, "price", "단가") : money(n0(r.price));
-      const cells = vat
-        ? `<td>${txt(i, "item", pur ? "품명" : "항목")}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num" data-aw-supply="${i}">${money(c.supply)}</td><td class="num">${edit ? `<input class="pin num" data-aw="rows.${i}.vat" value="${esc(r.vat ?? "")}" inputmode="numeric" placeholder="${money(c.autoVat)}" data-aw-vatph="${i}" title="비워 두면 10% 자동, 면세면 0">` : money(c.vat)}</td><td class="num b" data-aw-sum="${i}">${money(c.total)}</td><td>${txt(i, "note", "비고")}</td>`
-        : `<td>${txt(i, "item", pur ? "품명" : "항목")}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num b" data-aw-sum="${i}">${money(c.total)}</td><td>${txt(i, "note", "비고")}</td>`;
+      const q = edit ? numIn(i, "qty", "1") : hasV(r.qty) || hasV(r.price) ? money(hasV(r.qty) ? n0(r.qty) : 1) : ""; const pr = edit ? numIn(i, "price", "단가") : hasV(r.price) ? money(n0(r.price)) : "";
+      const cells = card
+        ? `<td>${txt(i, "date", "", "date")}</td><td>${txt(i, "place", "사용처")}</td><td>${txt(i, "item", "내용")}</td><td class="num">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`
+        : vat
+        ? `<td>${txt(i, "item", item0)}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num" data-aw-supply="${i}">${money(c.supply)}</td><td class="num">${edit ? `<input class="pin num" data-aw="rows.${i}.vat" value="${esc(r.vat ?? "")}" inputmode="numeric" placeholder="${money(c.autoVat)}" data-aw-vatph="${i}" title="비워 두면 10% 자동, 면세면 0">` : money(c.vat)}</td><td class="num b">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`
+        : `<td>${txt(i, "item", item0)}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num b">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`;
       return `<tr>${cells}${edit ? `<td class="del"><button type="button" class="link" data-act="awDelRow" data-v="${i}" title="이 줄 지우기">✕</button></td>` : ""}</tr>`;
     }).join("");
+    const lead = card ? 3 : 3;
     const sumRow = vat
       ? `<tr class="sum"><td colspan="3">합계</td><td class="num" id="awSupply">${money(tot.supply)}</td><td class="num" id="awVat">${money(tot.vat)}</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`
-      : `<tr class="sum"><td colspan="3">합계</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`;
-    html = `<table class="paper-t">${title}${nameRow(pur ? "요청자" : "신청자")}
-      <tr><th>${pur ? "구매사유" : "지출사유"}</th><td colspan="4">${area("reason", pur ? "구매 사유" : "지출 사유", 3)}</td></tr>
-      <tr><th>금액</th><td colspan="4"><b id="awTotal">${money(tot.total)}</b> 원 ${vat ? `<span class="muted" style="font-size:12px">(공급가액 <span id="awSupply2">${money(tot.supply)}</span> + 부가세 <span id="awVat2">${money(tot.vat)}</span>)</span>` : ""}
-        ${edit && kind !== "expenseManual" ? `<div class="rads" style="margin-top:6px"><label><input type="radio" name="vm" data-act-change="awVat" value="0" ${vat ? "" : "checked"}> 합산 금액으로 적기</label><label><input type="radio" name="vm" data-act-change="awVat" value="1" ${vat ? "checked" : ""}> 공급가액·부가세 따로 적기</label></div>` : ""}</td></tr></table>
+      : `<tr class="sum"><td colspan="${lead}">합계</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`;
+    const hint = edit ? `<div class="aw-hint">${card ? "금액 칸에 적으면 합계가 자동으로 더해져요." : vat ? "수량×단가를 적으면 공급가액·부가세(10%)·합계가 자동 계산돼요. 영수증처럼 <b>합계금액만</b> 알면 합계 칸에 바로 적으세요. 공급가액·부가세가 자동으로 나뉘어요. 면세는 부가세 칸에 0." : "수량×단가를 적으면 금액이 자동 계산돼요. 금액만 알면 금액 칸에 바로 적어도 돼요."}</div>` : "";
+    const vatSwitch = edit && kind !== "expenseManual" && !card && !d.vatFixed ? `<div class="rads" style="margin-top:6px"><label><input type="radio" name="vm" data-act-change="awVat" value="0" ${vat ? "" : "checked"}> 합산 금액으로 적기</label><label><input type="radio" name="vm" data-act-change="awVat" value="1" ${vat ? "checked" : ""}> 공급가액·부가세 따로 적기</label></div>` : "";
+    const reasonL = pur ? "구매사유" : card ? "사용목적" : pum ? "품의내용" : "지출사유";
+    html = `<table class="paper-t">${title}${nameRow(pur || pum ? "요청자" : card ? "사용자" : "신청자")}
+      <tr><th>${reasonL}</th><td colspan="4">${area("reason", pum ? "품의할 내용을 적어 주세요" : reasonL.replace("사유", " 사유").replace("목적", " 목적"), pum ? 6 : 3)}</td></tr>
+      <tr><th>금액</th><td colspan="4"><b id="awTotal">${money(tot.total)}</b> 원 ${vat ? `<span class="muted" style="font-size:12px">(공급가액 <span id="awSupply2">${money(tot.supply)}</span> + 부가세 <span id="awVat2">${money(tot.vat)}</span>)</span>` : ""}${vatSwitch}</td></tr></table>
       <table class="paper-t rows"><tr>${head.map((h) => `<th>${h}</th>`).join("")}${edit ? "<th></th>" : ""}</tr>
-      ${body || `<tr><td colspan="${head.length}" class="muted" style="text-align:center">내역 없음</td></tr>`}${sumRow}</table>
-      ${edit ? `<button type="button" class="btn sm" data-act="awAddRow" style="margin:-8px 0 14px">＋ 내역 한 줄 추가</button>` : ""}
-      <table class="paper-t">${pur ? `<tr><th>구매처</th><td colspan="4">${fld("vendor", "구매처 (선택)")}</td></tr>` : `<tr><th>입금계좌</th><td colspan="4">${fld("account", "은행 / 계좌번호 / 예금주")}</td></tr>`}
+      ${body || `<tr><td colspan="${head.length}" class="muted" style="text-align:center">내역 없음</td></tr>`}${sumRow}</table>${hint}
+      ${edit ? `<button type="button" class="btn sm" data-act="awAddRow" style="margin:-4px 0 14px">＋ 내역 한 줄 추가</button>` : ""}
+      <table class="paper-t">${pur ? `<tr><th>구매처</th><td colspan="4">${fld("vendor", "구매처 (선택)")}</td></tr>` : card ? `<tr><th>카드</th><td colspan="4">${fld("cardName", "카드 이름 / 끝 4자리 (선택)")}</td></tr>` : pum ? "" : `<tr><th>입금계좌</th><td colspan="4">${fld("account", "은행 / 계좌번호 / 예금주")}</td></tr>`}
       <tr><th>기타</th><td colspan="4">${area("etc", "기타 (선택)", 2)}</td></tr></table>
-      <p class="paper-foot">${pur ? "위와 같이 구매를 요청합니다." : "위 금액을 영수(청구) 합니다."}</p>`;
+      <p class="paper-foot">${pur ? "위와 같이 구매를 요청합니다." : card ? "위와 같이 법인카드 사용 내역을 보고합니다." : pum ? "위와 같이 품의하오니 검토 후 재가 바랍니다." : "위 금액을 영수(청구) 합니다."}</p>`;
   } else if (kind === "leave") {
     html = `<table class="paper-t">${title}${nameRow("신청자")}
       <tr><th>신청 구분</th><td colspan="4">${radio("applyType", ["신청", "취소"])}</td></tr>
@@ -1252,7 +1271,7 @@ function awNew() {
 function awPick(formId) {
   const aw = ui.aw; const f = formOf(formId); aw.formId = formId; aw.kind = f.kind;
   const place = ME.role === "staff" ? storeName(ME.storeId) || "본사" : "본사";
-  aw.data = { title: "", name: dn(ME), place, applyType: "신청", leaveType: "연차", vatMode: false }; aw.rows = isMoneyKind(f.kind) ? [{}] : [];
+  aw.data = { title: "", name: dn(ME), place, applyType: "신청", leaveType: "연차", vatMode: !!f.vat, ...(f.vat !== undefined ? { vatFixed: true } : {}) }; aw.rows = isMoneyKind(f.kind) ? [{}] : [];
   if (!aw.line.length) aw.line = ((NOTI.reads || {}).myLine || []).filter((s) => D.users[s.uid]).map((s) => ({ ...s })) ;
   if (!aw.line.length) aw.line = (aw.defaultLine || []).map((s) => ({ ...s }));
   aw.step = 1;
@@ -1324,7 +1343,7 @@ function awSet(path, v) {
   const m = $(".modal"); if (!m) return;
   if (path.startsWith("rows.")) {
     const i = Number(ps[1]); const vat = !!aw.data.vatMode; const c = rowCalc(aw.rows[i], vat, aw.kind);
-    const set = (sel, val) => { const e = $(sel, m); if (e) e.textContent = val; };
+    const set = (sel, val) => { const e = $(sel, m); if (!e) return; if (e.tagName === "INPUT") e.placeholder = val; else e.textContent = val; };
     set(`[data-aw-sum="${i}"]`, money(c.total)); set(`[data-aw-supply="${i}"]`, money(c.supply));
     const ph = $(`[data-aw-vatph="${i}"]`, m); if (ph) ph.placeholder = money(c.autoVat);
     const t = apprCalc(aw.kind, aw.rows, vat);
@@ -1338,7 +1357,7 @@ function awCheck(step) {
   if (step >= 2 && new Set(aw.line.map((s) => s.uid)).size !== aw.line.length) return "결재선에 같은 사람이 두 번 들어가 있어요";
   if (step >= 3 && !(aw.data.title || "").trim()) return "제목을 입력해 주세요";
   if (step >= 3 && aw.kind === "leave" && !aw.data.from) return "휴가 기간을 입력해 주세요";
-  if (step >= 3 && isMoneyKind(aw.kind) && !aw.rows.some((r) => (r.item || "").trim() || n0(r.price))) return "내역을 한 줄 이상 적어 주세요";
+  if (step >= 3 && isMoneyKind(aw.kind) && !aw.rows.some((r) => (r.item || "").trim() || (r.place || "").trim() || n0(r.price) || n0(r.gross))) return "내역을 한 줄 이상 적어 주세요";
   return "";
 }
 async function awSubmit() {
@@ -1391,7 +1410,7 @@ function lineAdminView() {
 function formAdminView() {
   const mine = vis("forms");
   return `<div class="modal-head"><h3>전자결재 양식 등록</h3><button class="icon-btn" data-act="closeModal">✕</button></div>
-  <div class="modal-body"><p class="muted" style="margin-top:0;font-size:13px">기본 양식(품의서·지출결의서·지출품의서·구매요청서·휴가 신청서·업무보고서)은 늘 있어요. 회사에서 쓰는 양식을 이름과 모양을 골라 더 만들 수 있어요.</p>
+  <div class="modal-body"><p class="muted" style="margin-top:0;font-size:13px">기본 양식(기안지·품의서·지출결의서 2종·구매요청서 2종·법인카드 사용내역서·휴가 신청서·업무보고서)은 앱에 늘 들어 있어요. 회사에서 쓰는 양식을 이름과 모양을 골라 더 만들 수 있어요.</p>
     ${mine.map((x) => `<div class="list-item"><div class="grow"><div class="title">${esc(x.name)} ${x.off ? '<span class="chip gray">숨김</span>' : ""}</div><div class="sub">${esc(x.cat || "")} · ${esc(FORM_KINDS[x.kind] || "")}${x.desc ? " · " + esc(x.desc) : ""}</div></div><button class="btn sm" data-act="formToggle" data-id="${x.id}">${x.off ? "다시 쓰기" : "숨기기"}</button></div>`).join("") || '<div class="empty" style="padding:12px">등록한 양식이 없어요</div>'}
     <form data-form="newForm" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
       <div class="grid2"><div class="field"><label>양식명</label><input name="name" required placeholder="예: 법인카드 사용 보고"></div><div class="field"><label>카테고리</label><input name="cat" placeholder="예: 지출" list="formCats"><datalist id="formCats">${[...new Set(allForms().map((x) => x.cat))].map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div></div>
