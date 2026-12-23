@@ -676,3 +676,11 @@ html.wl-on .shell .dropdown { z-index: 40; }
 /* ── v0.37 전자결재 자동 계산 안내 ── */
 .aw-hint { font-size: 12.5px; color: var(--muted); background: #faf6f2; border: 1px dashed #e6dcd3; border-radius: 10px; padding: 8px 12px; margin: -6px 0 12px; line-height: 1.55; }
 .paper-t input.pin.num.b::placeholder { color: #2b2725; opacity: .45; font-weight: 700; }
+
+/* ── v0.38 전자결재: 자동 신청자, 줄 추가·삭제 ── */
+.paper-t td.auto-f { font-weight: 600; }
+.auto-tag { margin-left: 6px; font-size: 11px; font-weight: 700; color: #2f7d4f; background: #e7f5ec; border-radius: 999px; padding: 1px 7px; vertical-align: middle; }
+.aw-rowbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 14px; }
+.aw-rowbtns .muted { font-size: 12px; margin-left: 4px; }
+.paper-t.rows td.del button { font-size: 15px; padding: 4px 6px; border-radius: 6px; }
+.paper-t.rows td.del button:hover { background: #fdeceb; color: var(--bad, #d14343) !important; }

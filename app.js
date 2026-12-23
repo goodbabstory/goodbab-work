@@ -1126,7 +1126,7 @@ function apprPaper(kind, d, rows, edit, meta) {
   const fld = (k, ph, type) => (edit ? `<input class="pin" data-aw="data.${k}" value="${esc(d[k] || "")}" placeholder="${esc(ph || "")}" ${type ? `type="${type}"` : ""}>` : `<span>${esc(d[k] || "")}</span>`);
   const area = (k, ph, rowsN) => (edit ? `<textarea class="pin" data-aw="data.${k}" rows="${rowsN || 4}" placeholder="${esc(ph || "")}">${esc(d[k] || "")}</textarea>` : `<div style="white-space:pre-wrap;min-height:${(rowsN || 2) * 10}px">${fmtText(d[k] || "")}</div>`);
   const radio = (k, opts) => `<div class="rads">${opts.map((o) => edit ? `<label><input type="radio" name="r-${k}" data-aw="data.${k}" value="${esc(o)}" ${d[k] === o ? "checked" : ""}> ${esc(o)}</label>` : `<span class="${d[k] === o ? "sel" : ""}">${d[k] === o ? "◉" : "○"} ${esc(o)}</span>`).join('<span class="sl">/</span>')}</div>`;
-  const nameRow = (label) => `<tr><th>${label}</th><td class="sub-th">이름</td><td>${edit ? `<input class="pin" data-aw="data.name" value="${esc(d.name || "")}" placeholder="이름">` : esc(d.name || uName(meta.author))}</td><td class="sub-th">사업장</td><td>${edit ? `<select class="pin" data-aw="data.place">${PLACES().map((x) => `<option ${d.place === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>` : esc(d.place || apprDept(meta.author))}</td></tr>`;
+  const nameRow = (label) => `<tr><th>${label}</th><td class="sub-th">이름</td><td class="auto-f">${esc(d.name || uName(meta.author))}${d.position ? ` <span class="muted">${esc(d.position)}</span>` : ""}${edit ? '<span class="auto-tag">자동</span>' : ""}</td><td class="sub-th">사업장</td><td class="auto-f">${esc(d.place || apprDept(meta.author))}</td></tr>`;
   const title = `<tr><th>제목</th><td colspan="4">${fld("title", "제목 입력")}</td></tr>`;
   let html = "";
   if (isMoneyKind(kind)) {
@@ -1160,7 +1160,7 @@ function apprPaper(kind, d, rows, edit, meta) {
       <tr><th>금액</th><td colspan="4"><b id="awTotal">${money(tot.total)}</b> 원 ${vat ? `<span class="muted" style="font-size:12px">(공급가액 <span id="awSupply2">${money(tot.supply)}</span> + 부가세 <span id="awVat2">${money(tot.vat)}</span>)</span>` : ""}${vatSwitch}</td></tr></table>
       <table class="paper-t rows"><tr>${head.map((h) => `<th>${h}</th>`).join("")}${edit ? "<th></th>" : ""}</tr>
       ${body || `<tr><td colspan="${head.length}" class="muted" style="text-align:center">내역 없음</td></tr>`}${sumRow}</table>${hint}
-      ${edit ? `<button type="button" class="btn sm" data-act="awAddRow" style="margin:-4px 0 14px">＋ 내역 한 줄 추가</button>` : ""}
+      ${edit ? `<div class="aw-rowbtns"><button type="button" class="btn sm" data-act="awAddRow">＋ 한 줄 추가</button><button type="button" class="btn sm" data-act="awAddRow" data-v="5">＋ 5줄 추가</button><button type="button" class="btn sm" data-act="awTrimRows">빈 줄 지우기</button><span class="muted">마지막 줄에서 Enter를 누르면 새 줄이 생겨요 · 줄 끝 ✕로 지우기</span></div>` : ""}
       <table class="paper-t">${pur ? `<tr><th>구매처</th><td colspan="4">${fld("vendor", "구매처 (선택)")}</td></tr>` : card ? `<tr><th>카드</th><td colspan="4">${fld("cardName", "카드 이름 / 끝 4자리 (선택)")}</td></tr>` : pum ? "" : `<tr><th>입금계좌</th><td colspan="4">${fld("account", "은행 / 계좌번호 / 예금주")}</td></tr>`}
       <tr><th>기타</th><td colspan="4">${area("etc", "기타 (선택)", 2)}</td></tr></table>
       <p class="paper-foot">${pur ? "위와 같이 구매를 요청합니다." : card ? "위와 같이 법인카드 사용 내역을 보고합니다." : pum ? "위와 같이 품의하오니 검토 후 재가 바랍니다." : "위 금액을 영수(청구) 합니다."}</p>`;
@@ -1270,8 +1270,8 @@ function awNew() {
 }
 function awPick(formId) {
   const aw = ui.aw; const f = formOf(formId); aw.formId = formId; aw.kind = f.kind;
-  const place = ME.role === "staff" ? storeName(ME.storeId) || "본사" : "본사";
-  aw.data = { title: "", name: dn(ME), place, applyType: "신청", leaveType: "연차", vatMode: !!f.vat, ...(f.vat !== undefined ? { vatFixed: true } : {}) }; aw.rows = isMoneyKind(f.kind) ? [{}] : [];
+  const place = ME.role === "staff" && storeName(ME.storeId) ? storeName(ME.storeId) : ["본사", ME.dept].filter(Boolean).join(" · ");
+  aw.data = { title: "", name: dn(ME), position: ME.title || "", place, applyType: "신청", leaveType: "연차", vatMode: !!f.vat, ...(f.vat !== undefined ? { vatFixed: true } : {}) }; aw.rows = isMoneyKind(f.kind) ? [{}, {}, {}] : [];
   if (!aw.line.length) aw.line = ((NOTI.reads || {}).myLine || []).filter((s) => D.users[s.uid]).map((s) => ({ ...s })) ;
   if (!aw.line.length) aw.line = (aw.defaultLine || []).map((s) => ({ ...s }));
   aw.step = 1;
@@ -1950,7 +1950,8 @@ const A = {
   awResetLine: () => { ui.aw.line = []; ui.aw.refs = []; ui.aw.handlers = []; awRedraw(); },
   awFiles: (el) => { const fs = [...el.files]; el.value = ""; const big = fs.filter((f) => f.size > MAX_FILE); if (big.length) toast("50MB가 넘는 파일은 뺐어요"); ui.aw.files.push(...fs.filter((f) => f.size <= MAX_FILE)); awRedraw(); },
   awUnfile: (el) => { ui.aw.files.splice(Number(el.dataset.v), 1); awRedraw(); },
-  awAddRow: () => { ui.aw.rows.push({}); awRedraw(); setTimeout(() => { const i = $$(`[data-aw^="rows.${ui.aw.rows.length - 1}.item"]`)[0]; if (i) i.focus(); }, 30); },
+  awAddRow: (el) => { const n = Number((el && el.dataset.v) || 1); const at = ui.aw.rows.length; for (let k = 0; k < n; k++) ui.aw.rows.push({}); awRedraw(); setTimeout(() => { const i = $$(`[data-aw^="rows.${at}."]`)[0]; if (i) i.focus(); }, 30); },
+  awTrimRows: () => { const rs = ui.aw.rows.filter((r) => Object.values(r).some((v) => v !== "" && v != null)); ui.aw.rows = rs.length ? rs : [{}]; awRedraw(); },
   awDelRow: (el) => { ui.aw.rows.splice(Number(el.dataset.v), 1); if (!ui.aw.rows.length) ui.aw.rows.push({}); awRedraw(); },
   awVat: (el) => { ui.aw.data.vatMode = el.value === "1"; awRedraw(); },
   awExpire: (el) => { ui.aw.expire = Number(el.dataset.v); awRedraw(); },
@@ -2113,6 +2114,12 @@ document.addEventListener("change", (ev) => { const el = ev.target.closest("[dat
 document.addEventListener("input", (ev) => { const b = ev.target.dataset && ev.target.dataset.bind; if (b) ui.draft[b] = ev.target.value; const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw) awSet(w, ev.target.value); });
 document.addEventListener("change", (ev) => { const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw && (ev.target.tagName === "SELECT" || ev.target.type === "radio")) awSet(w, ev.target.value); });
 document.addEventListener("submit", (ev) => { const f = ev.target.closest("[data-form]"); if (!f) return; ev.preventDefault(); const fn = F[f.dataset.form]; if (fn) fn(f); });
+document.addEventListener("keydown", (ev) => {
+  const w = ev.target.dataset && ev.target.dataset.aw; if (!(ev.key === "Enter" && !ev.isComposing && w && ui.aw && /^rows\.\d+\./.test(w))) return;
+  ev.preventDefault(); const [, i, k] = w.split("."); const ni = Number(i) + 1;
+  if (ni >= ui.aw.rows.length) { ui.aw.rows.push({}); awRedraw(); }
+  setTimeout(() => { const nx = $(`[data-aw="rows.${ni}.${k}"]`) || $$(`[data-aw^="rows.${ni}."]`)[0]; if (nx) nx.focus(); }, 30);
+});
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (modalRoot.innerHTML || dialogRoot.innerHTML) return; else if (ui.pop) { ui.pop = null; schedule(); } } });
 window.addEventListener("hashchange", () => { ui.pop = null; const r = route(); if (r.name !== "project") ui.projTab = "feed"; if (r.name !== "chat" && isMobile()) ui.room = null; closeModal(); render(); });
 let wasMobile = isMobile();
