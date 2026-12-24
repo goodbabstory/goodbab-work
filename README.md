@@ -108,6 +108,7 @@
 D=$(mktemp -d) && git clone -q https://github.com/goodbabstory/goodbab-work "$D" && cd "$D" && npx -y firebase-tools@latest deploy --only firestore:rules --project flowerrice
 ```
 - 전자결재: 결재자는 관리자만 바꿀 수 있는 설정(`work_forms/_line`)에 적힌 한 사람뿐이에요. 다른 사람은 승인할 수 없고, 올린 뒤에는 금액, 내용, 결재선을 아무도 못 바꿔요.
+- 결재 첨부파일(`storage.rules`): 올린 직후 첨부 목록이 정해지기 전에만 올리거나 지울 수 있어요. 그 뒤와 승인, 반려, 회수된 뒤에는 바꿀 수 없어요. 파일 규칙만 올릴 때는 위 명령의 `firestore:rules`를 `storage`로 바꿔요.
 - 업무일지: 직원은 오늘 업무일지만 바로 고치고, 지난 날짜는 관리자가 승인한 뒤에 고칠 수 있어요.
 
 ## 설정 바꾸기 (`config.js`)

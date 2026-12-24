@@ -15,12 +15,18 @@ service firebase.storage {
     // 전자결재 첨부파일: 기안자·결재선·참조·담당, 관리자·임원만
     function role() { return firestore.get(/databases/(default)/documents/users/$(me())).data.role; }
     function appr(aid) { return firestore.get(/databases/(default)/documents/work_approvals/$(aid)).data; }
+    // 첨부는 올린 직후에만: 기안자의 진행 중인 문서이고, 결재 전이고, 첨부 목록이 아직 비어 있을 때.
+    // 목록이 정해지거나 승인, 반려, 회수된 뒤에는 새로 올리기도 지우기도 안 돼요. (규칙 한 번에 읽는 문서는 users와 work_approvals 두 개뿐: Storage 규칙의 한도가 2개예요)
+    function apprOpen(aid) {
+      return appr(aid).author == me() && appr(aid).status == 'pending' && appr(aid).line[0].status == 'wait'
+        && (!('files' in appr(aid)) || appr(aid).files.size() == 0);
+    }
     match /work_appr/{aid}/{name} {
       allow read: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid))
         && (appr(aid).author == me() || me() in appr(aid).approvers || role() in ['admin', 'exec']);
       allow create: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid))
-        && appr(aid).author == me() && request.resource.size < 50 * 1024 * 1024;
-      allow delete: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid)) && appr(aid).author == me();
+        && apprOpen(aid) && request.resource.size < 50 * 1024 * 1024;
+      allow delete: if active() && firestore.exists(/databases/(default)/documents/work_approvals/$(aid)) && apprOpen(aid);
       allow update: if false;
     }
     match /work_files/{pid}/{post}/{name} {

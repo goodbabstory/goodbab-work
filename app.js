@@ -621,11 +621,17 @@ async function uploadFiles(pid, postId, files, onProgress) {
   }
   return out;
 }
+// 결재 첨부는 그 문서 자리에 올린 파일만 열어요 (주소만 적어 넣은 바깥 파일은 나중에 내용이 바뀔 수 있어서 막아요)
+function apprFiles(a) {
+  if (MODE !== "fb") return a.files || [];
+  const own = (f) => { try { const u = new URL(f.url); return u.origin === "https://firebasestorage.googleapis.com" && String(f.path).startsWith(`work_appr/${a.id}/`) && decodeURIComponent(u.pathname) === `/v0/b/${CFG.firebase.storageBucket}/o/${f.path}`; } catch (e) { return false; } };
+  return (a.files || []).map((f) => (own(f) ? f : { ...f, url: "", bad: true }));
+}
 function filesView(files) {
   if (!files || !files.length) return "";
-  const imgs = files.filter(isImg), docs = files.filter((f) => !isImg(f));
+  const bad = files.filter((f) => f.bad); files = files.filter((f) => !f.bad); const imgs = files.filter(isImg), docs = files.filter((f) => !isImg(f));
   return `${imgs.length ? `<div class="att-imgs">${imgs.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="${esc(f.name)}" loading="lazy"></a>`).join("")}</div>` : ""}
-    ${docs.map((f) => `<a class="att" href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}"><span class="ai">${fileIc(f)}</span><span class="grow ellipsis">${esc(f.name)}</span><span class="muted" style="font-size:12px">${fsize(f.size || 0)}</span><span class="muted" style="font-size:12px">받기</span></a>`).join("")}`;
+    ${docs.map((f) => `<a class="att" href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}"><span class="ai">${fileIc(f)}</span><span class="grow ellipsis">${esc(f.name)}</span><span class="muted" style="font-size:12px">${fsize(f.size || 0)}</span><span class="muted" style="font-size:12px">받기</span></a>`).join("")}${bad.map((f) => `<div class="att"><span class="ai">⚠️</span><span class="grow ellipsis">${esc(f.name || "파일")}</span><span class="muted" style="font-size:12px">확인할 수 없는 파일이라 열 수 없어요</span></div>`).join("")}`;
 }
 function osNotify(it) {
   if (PUSH.on) return; // 푸시가 켜져 있으면 서버가 보내는 알림으로 충분해요
@@ -1509,7 +1515,7 @@ function apprModal(a) {
       <aside class="wiz-info card">
         <h3>전자결재 정보</h3>
         <div class="aw-acts"><button class="btn sm" data-act="printAppr" data-id="${a.id}">🖨 인쇄, PDF</button>${isGuest() ? "" : `<button class="btn sm" data-act="apprAgain" data-id="${a.id}">복사해서 새로 쓰기</button>`}${canLeaveCal(a) ? (D.events["leave_" + a.id] ? '<span class="chip good">캘린더에 있어요</span>' : `<button class="btn sm" data-act="leaveCal" data-id="${a.id}">📅 캘린더에 넣기</button>`) : ""}</div>
-        <div class="mgrp">등록된 첨부 파일</div>${(a.files || []).length ? filesView(a.files) : '<p class="muted" style="font-size:13px">첨부 파일이 없어요</p>'}
+        <div class="mgrp">등록된 첨부 파일</div>${(a.files || []).length ? filesView(apprFiles(a)) : '<p class="muted" style="font-size:13px">첨부 파일이 없어요</p>'}
         <div class="mgrp">결재선</div>${lineChips(a)}
         ${(a.handlers || []).length ? `<div class="mgrp">담당</div>${a.handlers.map((u) => `<div class="lc ${a.handledAt ? "ok" : ""}"><span class="lk">${a.handledAt ? "✓" : "⏳"} 담당</span><b>${esc(uName(u))}</b><span class="muted">${a.handledAt ? fmtTime(a.handledAt).replace(/^\d{4}-/, "") : ""}</span></div>`).join("")}` : ""}
         ${(a.overseers || []).length ? `<div class="mgrp">열람·반려</div>${a.overseers.map((u) => `<div class="lc ${a.rejectedBy === u ? "no" : ""}"><span class="lk">${a.rejectedBy === u ? "✕ 반려" : "👁 열람"}</span><b>${esc(uName(u))}</b></div>`).join("")}` : ""}
