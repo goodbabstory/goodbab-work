@@ -798,3 +798,34 @@ html.wl-on .shell .dropdown { z-index: 40; }
   .fab { bottom: calc(76px + env(safe-area-inset-bottom)); }
   .content { padding-bottom: 150px; }
 }
+
+/* ── v0.45 업무: 할 일 목록, 반복, 목록과 보드 ── */
+.todo { margin-top: 14px; border-top: 1px solid #f4efeb; padding-top: 12px; }
+.todo-h { display: flex; align-items: center; gap: 10px; font-size: 14px; margin-bottom: 4px; } .todo-h .must-bar { background: #efe8e2; }
+.todo-r { display: flex; align-items: center; gap: 10px; padding: 7px 6px; margin: 0 -6px; border-radius: 10px; cursor: pointer; font-size: 14.5px; }
+.todo-r:hover { background: #faf6f3; } .todo-r.on > .grow { color: var(--muted); text-decoration: line-through; }
+.todo-by { font-size: 12px; white-space: nowrap; }
+.todo-x { border: 0; background: none; color: #cdbfb6; padding: 6px 8px; font-size: 12px; opacity: 0; } .todo-r:hover .todo-x { opacity: 1; }
+.todo-add .input { border-style: dashed; margin-top: 6px; } .todo-all { width: 100%; justify-content: center; margin-top: 10px; } .todo-log { font-size: 12.5px; margin-top: 8px; }
+.todo-f { margin-top: 10px; } .todo-f .input { width: 100%; resize: vertical; border: 1px solid var(--line); background: #fff; padding: 10px 12px; } .todo-f .chip { cursor: pointer; }
+.task-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tgrp { font-size: 13.5px; font-weight: 800; color: #5d5550; margin: 18px 4px 8px; } .tgrp span { color: var(--muted); font-weight: 600; margin-left: 2px; } .tgrp.late { color: var(--bad); } .tgrp:first-of-type { margin-top: 10px; }
+.tlist { overflow: hidden; }
+.trow { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f4efeb; cursor: pointer; } .trow:last-child { border-bottom: 0; } .trow:hover { background: #fbf8f6; }
+.trow .tt { font-weight: 600; font-size: 15px; line-height: 1.4; } .trow.done .tt span:last-child { color: var(--muted); text-decoration: line-through; font-weight: 500; }
+.trow .ts { display: flex; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--muted); margin-top: 1px; min-width: 0; } .trow .ts > span { white-space: nowrap; } .trow .ts .ellipsis { min-width: 0; } .trow .ts .dot { width: 9px; height: 9px; }
+.ts .late { color: var(--bad); font-weight: 700; } .ts .today { color: var(--accent); font-weight: 700; }
+.st-pill { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; padding: 6px 13px; font-size: 13px; font-weight: 700; text-align: center; cursor: pointer; flex: none; background: #f1ece8; color: #6d625b; }
+.st-pill.s-1 { background: var(--accent-soft); color: var(--accent); } .st-pill.s-2 { background: #e6f6ef; color: #17805a; } .st-pill.s-3 { background: #fff4d6; color: #8a6400; }
+.avatar.none { background: #efe8e2; color: #a39892; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
+.bcol { background: #f1ece8; border-radius: 16px; padding: 12px 10px; min-height: 120px; border: 2px solid transparent; } .bcol.over { border-color: var(--accent); background: var(--accent-soft); }
+.bcol h4 { font-size: 14px; font-weight: 800; padding: 0 4px 10px; display: flex; align-items: center; gap: 6px; } .bcol h4 i { width: 9px; height: 9px; border-radius: 50%; background: #a39892; } .bcol h4 .b1 { background: var(--accent); } .bcol h4 .b2 { background: var(--good); } .bcol h4 .b3 { background: var(--warn); }
+.bcard { background: #fff; border-radius: 12px; padding: 11px 12px; margin-bottom: 8px; box-shadow: 0 1px 3px rgba(60,40,25,.08); cursor: pointer; font-size: 14px; } .bcard:hover { box-shadow: 0 4px 12px rgba(60,40,25,.12); } .bcard.drag { opacity: .45; } .bcard b { font-weight: 700; line-height: 1.4; }
+.bfoot { gap: 6px; margin-top: 8px; font-size: 12.5px; min-height: 26px; } .bnone { text-align: center; color: #b5aaa3; font-size: 13px; padding: 14px 0; }
+.ev.task { background: #e6f6ef; color: #17805a; }
+@media (max-width: 760px) {
+  .board { grid-template-columns: minmax(0, 1fr); } .bcol { min-height: 0; }
+  .trow { padding: 12px 12px 12px 8px; gap: 8px; } .trow .ts { flex-wrap: wrap; } .todo-x { opacity: 1; }
+  .cal .ev.task { background: var(--good); }
+}

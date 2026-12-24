@@ -25,6 +25,7 @@ const fmtTime = (ts) => {
   const d = new Date(ts); const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   if (ymd(d) === TODAY()) return `오늘 ${hm}`;
   if (ymd(d) === addDays(TODAY(), -1)) return `어제 ${hm}`;
+  if (d.getFullYear() === new Date().getFullYear()) return `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`;
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
 };
 const clean = (o) => JSON.parse(JSON.stringify(o, (k, v) => (v === undefined ? null : v)));
@@ -418,7 +419,7 @@ function seed() {
 // 화면 상태
 // ─────────────────────────────────────────────
 const ui = {
-  sideOpen: true, projView: (() => { try { return localStorage.getItem("gw-projView") || "grid"; } catch (e) { return "grid"; } })(), feedView: "list", feedFilter: "all", projTab: "feed", taskFilter: "all", myTaskOnly: true,
+  sideOpen: true, projView: (() => { try { return localStorage.getItem("gw-projView") || "grid"; } catch (e) { return "grid"; } })(), feedView: "list", feedFilter: "all", projTab: "feed", taskFilter: "all", taskScope: "mine", taskView: lsGet("gw-taskView", "list"),
   composeOpen: false, drafts: {}, attachs: {}, feedN: {}, calMonth: TODAY().slice(0, 7), calSel: TODAY(), calFilter: "all",
   apprTab: "todo", room: null, ws: "all", adminTab: "users", pop: null, salesDate: TODAY(), q: "", openComments: {},
 };
@@ -831,7 +832,7 @@ function todayItems() {
   const t = TODAY(); const out = []; const pn = (id) => (D.projects[id] || {}).name || "";
   vis("approvals").filter((a) => myTurn(a) || myHandle(a)).sort((a, b) => a.at - b.at).forEach((a) => out.push({ ic: "appr", c: "#1aa37a", tag: myTurn(a) ? "결재할 차례" : "결재 확인", t: a.title, s: `${uName(a.author)} · ${a.type}${a.amount ? " · " + won(a.amount) : ""}`, act: "openAppr", id: a.id, h: "#/approval" }));
   visiblePosts().filter(needConfirm).sort((a, b) => b.at - a.at).forEach((x) => out.push({ ic: "bell", c: "#d93a3a", tag: "필독", t: x.title || bodyOf(x).slice(0, 50), s: `${byName(x)} · ${pn(x.projectId)}`, act: "openPost", id: x.id }));
-  myOpenTasks().filter((x) => x.status !== "보류" && ((x.due && x.due <= t) || x.status === "요청")).sort((a, b) => (a.due || "9").localeCompare(b.due || "9")).forEach((x) => { const late = x.due && x.due < t; out.push({ task: true, late, tag: late ? `${dayGap(x.due)}일 지남` : x.due === t ? "오늘까지" : "새 업무", t: x.title, s: `${x.due && x.due > t ? fmtDate(x.due) + "까지 · " : ""}${pn(x.projectId)}`, act: "openPost", id: x.id }); });
+  myOpenTasks().filter((x) => x.status !== "보류" && ((x.due && x.due <= t) || (x.status === "요청" && !x.repeat))).sort((a, b) => (a.due || "9").localeCompare(b.due || "9")).forEach((x) => { const late = x.due && x.due < t; out.push({ task: true, late, tag: late ? `${dayGap(x.due)}일 지남` : x.due === t ? "오늘까지" : "새 업무", t: x.title, s: `${todoList(x).length ? `할 일 ${todoList(x).filter((i) => i.d).length}/${todoList(x).length} · ` : ""}${x.due && x.due > t ? fmtDate(x.due) + "까지 · " : ""}${pn(x.projectId)}`, act: "openPost", id: x.id }); });
   unreadItems().filter((it) => it.mention && it.what !== "업무" && !it.must).forEach((it) => out.push({ ic: "chat", c: "#d6409f", tag: "나를 불렀어요", t: String(it.text).slice(0, 70), s: `${uName(it.uid)} · ${it.room ? roomName(it.room) : pn(it.pid)}`, act: "openNoti", key: it.key, pid: it.pid, post: it.postId || "", room: it.room || "" }));
   eventsOn(allEvents(), t).forEach((e) => out.push({ ic: "cal", c: "#3e63dd", tag: e.time ? `오늘 ${e.time}` : "오늘 일정", t: e.title, s: e.scope === "personal" ? "개인 일정" : e.projectId ? pn(e.projectId) : "단체 일정", act: e.src === "post" ? "openPost" : "openEvent", id: e.id }));
   return out;
@@ -984,7 +985,7 @@ function projectView(pid) {
       ${!list.length ? emptyBox("posts", posts.length ? "여기에 해당하는 글이 없어요" : "아직 글이 없어요. 첫 글을 남겨 보세요") : ui.feedView === "list" ? `<div class="card flist">${list.slice(0, feedN).map(feedRow).join("")}</div>` : list.slice(0, feedN).map(postView).join("")}
       ${list.length > feedN ? `<button class="btn more-btn" data-act="feedMore" data-id="${pid}">지난 글 더 보기 <span class="muted">${list.length - feedN}개 남음</span></button>` : ""}`;
   } else if (ui.projTab === "tasks") {
-    body = taskTable(posts.filter((x) => x.kind === "task"), false);
+    body = taskList(posts.filter((x) => x.kind === "task"), false, pid);
   } else if (ui.projTab === "events") {
     const evs = posts.filter((x) => x.kind === "event").sort((a, b) => (a.date || "").localeCompare(b.date || ""));
     body = `<div class="card card-body" style="padding-top:12px">${evs.map((x) => `<div class="list-item" data-act="openPost" data-id="${x.id}" style="cursor:pointer"><div style="min-width:90px"><b>${x.date ? fmtDate(x.date) : "-"}</b><div class="sub">${esc(x.time || "")}</div></div><div class="grow"><div class="title">${esc(x.title)}</div><div class="sub">${esc(x.body || "")}</div></div>${x.date && x.date < TODAY() ? '<span class="chip gray">지남</span>' : ""}</div>`).join("") || '<div class="empty">등록된 일정이 없어요. 피드에서 "일정"으로 글을 쓰면 여기와 캘린더에 함께 보여요.</div>'}</div>`;
@@ -1027,7 +1028,7 @@ function editPostView(x) {
     <div class="field"><label>제목</label><input name="title" value="${esc(x.title || "")}" placeholder="${x.kind === "post" ? "제목 (선택)" : "제목"}"></div>
     <div class="field"><label>내용</label><textarea name="body" id="ed-body" rows="8" data-mention data-pid="${x.projectId}">${esc(x.body || "")}</textarea></div>
     <label class="row must-opt"><input type="checkbox" name="must" ${x.must ? "checked" : ""}> 📢 필독 <span class="muted">누가 확인했는지 보여요</span></label>
-    ${x.kind === "task" ? `<div class="grid2"><div class="field"><label>담당자</label><select name="assignee"><option value="">담당자 없음</option>${opt((p.members || []).map((u) => [u, uName(u)]), x.assignee)}</select></div><div class="field"><label>우선순위</label><select name="prio">${opt(PRIO.map((v) => [v, v]), x.prio || "보통")}</select></div></div><div class="field"><label>마감일</label><input type="date" name="due" value="${esc(x.due || "")}"></div>` : ""}
+    ${x.kind === "task" ? `<div class="grid2"><div class="field"><label>담당자</label><select name="assignee"><option value="">담당자 없음</option>${opt((p.members || []).map((u) => [u, uName(u)]), x.assignee)}</select></div><div class="field"><label>우선순위</label><select name="prio">${opt(PRIO.map((v) => [v, v]), x.prio || "보통")}</select></div></div><div class="grid2"><div class="field"><label>마감일</label><input type="date" name="due" value="${esc(x.due || "")}"></div><div class="field"><label>반복</label><select name="repeat">${opt(REPEAT, x.repeat || "")}</select></div></div>${todoField(todoList(x).map((i) => i.t).join("\n"), "ed")}<div style="height:14px"></div>` : ""}
     ${x.kind === "event" ? `<div class="grid2"><div class="field"><label>날짜</label><input type="date" name="date" value="${esc(x.date || "")}"></div><div class="field"><label>시간</label><input type="time" name="time" value="${esc(x.time || "")}"></div></div>` : ""}
     <div class="row" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">저장</button></div>
   </form>`;
@@ -1054,10 +1055,52 @@ function memberList(p, manage) {
     + grp("외부인", [...ms.filter((u) => !isMgrOf(p, u.uid) && u.role === "guest").map(one), ...pend.map((v) => `<div class="member" style="cursor:pointer" data-act="openInvite" data-id="${v.id}"><span class="avatar" style="background:#cfc5bf">${esc(avText(v.displayName))}</span><div class="grow"><div class="n">${esc(v.displayName)} <span class="chip gray" style="font-size:11px">초대 중</span></div><div class="r">${esc(v.title || "외부")}</div></div></div>`)]);
 }
 const COMPOSE_KINDS = [["post", "text", "글"], ["task", "task", "업무"], ["event", "cal", "일정"]];
+// ── 업무: 할 일 목록(체크리스트)과 반복 ──
+// 할 일은 글 문서의 todo 칸에 { 이름표: { o 순서, t 내용, d 끝낸 시각(0이면 아직), by 끝낸 사람 } }
+const REPEAT = [["", "반복 안 함"], ["day", "매일"], ["weekday", "평일마다"], ["week", "매주"], ["month", "매달 같은 날"], ["monthEnd", "매달 말일"]];
+const repL = (x) => (x.repeat ? (REPEAT.find((r) => r[0] === x.repeat) || [])[1] || "" : "");
+const lastDay = (y, m) => new Date(y, m + 1, 0).getDate();
+function nextDue(rep, due, repDay) { // 지금 마감일 다음에 오는 날. 밀렸으면 오늘부터 다시 잡아요
+  const t = TODAY(); let d = due || t; const step = (s) => {
+    const [y, m, dd] = s.split("-").map(Number);
+    if (rep === "week") return addDays(s, 7);
+    if (rep === "month" || rep === "monthEnd") { const ny = m === 12 ? y + 1 : y, nm = m % 12; const l = lastDay(ny, nm); return `${ny}-${pad(nm + 1)}-${pad(rep === "monthEnd" ? l : Math.min(repDay || dd, l))}`; }
+    let n = addDays(s, 1); if (rep === "weekday") while ([0, 6].includes(new Date(n + "T00:00:00").getDay())) n = addDays(n, 1); return n;
+  };
+  do { d = step(d); } while (d < t); return d;
+}
+const todoList = (x) => Object.entries(x.todo || {}).filter(([, v]) => v && v.t).map(([id, v]) => ({ ...v, id })).sort((a, b) => (a.o || 0) - (b.o || 0));
+const progOf = (x) => { if (x.status === "완료") return 100; const l = todoList(x); return l.length ? Math.round((l.filter((i) => i.d).length / l.length) * 100) : x.prog || 0; };
+function parseTodo(text, old) { // 한 줄에 하나씩. 이미 있던 내용은 체크한 것을 그대로 둬요
+  const left = old ? todoList({ todo: old }) : []; const out = {};
+  String(text || "").split("\n").map((l) => l.replace(/^\s*(?:[-*•·▢☐□]|\d+[.)])\s*/, "").trim()).filter(Boolean).slice(0, 60).forEach((t, i) => { const k = left.findIndex((o) => o.t === t); const o = k >= 0 ? left.splice(k, 1)[0] : null; out[o ? o.id : "t" + rid()] = o ? { o: i + 1, t, d: o.d || 0, by: o.by || "" } : { o: i + 1, t, d: 0, by: "" }; });
+  return out;
+}
+const TODO_SAMPLES = { 오픈: ["냉장고, 냉동고 온도 적기", "오늘 예약 확인하기", "홀, 화장실 점검", "식재료 유통기한 확인", "포스와 카드단말기 켜기"], 마감: ["가스와 전기 끄기", "남은 재료 정리하고 날짜 적기", "바닥, 배수구 청소", "현금 맞추기", "문단속"], 발주: ["남은 양 확인하기", "거래처별로 수량 적기", "주문 넣기", "들어오는 날 캘린더에 적기"] };
+const todoField = (val, pre) => `<div class="cx todo-f"><span>할 일 목록 (한 줄에 하나씩, 선택)</span><textarea class="input" id="${pre}-todo" data-bind="todo" name="todo" rows="3" placeholder="예) 냉장고 온도 적기">${esc(val || "")}</textarea><div class="row" style="gap:6px;flex-wrap:wrap"><span class="muted" style="font-size:12px">예시 넣기</span>${Object.keys(TODO_SAMPLES).map((k) => `<button type="button" class="chip" data-act="todoSample" data-v="${k}" data-k="${pre}-todo">${k} 점검</button>`.replace("발주 점검", "발주")).join("")}</div></div>`;
+const repField = (val, pre) => `<label class="cx"><span>반복</span><select class="input" id="${pre}-repeat" data-bind="repeat" name="repeat">${REPEAT.map(([k, l]) => `<option value="${k}" ${(val || "") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+// 저장할 업무 칸 모으기
+function taskData(fd, old) {
+  const due0 = fd.get("due") || ""; const repeat = fd.get("repeat") || ""; const t = TODAY();
+  const due = due0 || (!repeat ? "" : repeat === "monthEnd" ? `${t.slice(0, 8)}${pad(lastDay(+t.slice(0, 4), +t.slice(5, 7) - 1))}` : t);
+  const p = { assignee: fd.get("assignee") || "", due, prio: fd.get("prio") || "보통" };
+  if (repeat || (old && old.repeat)) Object.assign(p, { repeat, repDay: due ? Number(due.slice(8)) : 0 });
+  const todo = parseTodo(fd.get("todo"), old && old.todo); if (Object.keys(todo).length || (old && old.todo)) p.todo = todo;
+  return p;
+}
+function todoView(x) {
+  const l = todoList(x); const done = l.filter((i) => i.d).length;
+  const log = (x.doneLog || []).slice(-3).reverse();
+  return `<div class="todo">${l.length ? `<div class="todo-h"><b>할 일 ${done}/${l.length}</b><span class="must-bar"><i style="width:${(done / l.length) * 100}%"></i></span></div>` : ""}
+    ${l.map((i) => `<div class="todo-r ${i.d ? "on" : ""}" data-act="todoTick" data-id="${x.id}" data-t="${esc(i.id)}"><span class="tick ${i.d ? "on" : ""}"></span><span class="grow">${esc(i.t)}</span>${i.d ? `<span class="muted todo-by">${esc(firstName(uName(i.by)))} ${fmtTime(i.d).replace(/^오늘 /, "")}</span>` : ""}<button class="todo-x" data-act="todoDel" data-id="${x.id}" data-t="${esc(i.id)}" title="이 줄 지우기">✕</button></div>`).join("")}
+    <form class="todo-add" data-form="todoAdd" data-id="${x.id}"><input class="input" id="ta-${x.id}" name="t" placeholder="＋ 할 일 추가" autocomplete="off"></form>
+    ${l.length && done === l.length && x.status !== "완료" ? `<button class="btn primary todo-all" data-act="taskStatus" data-id="${x.id}" data-v="완료">모두 했어요. 완료로 바꾸기</button>` : ""}
+    ${log.length ? `<div class="muted todo-log">지난 완료: ${log.map((g) => `${esc(fmtDate(ymd(new Date(g.at))))} ${esc(firstName(uName(g.uid)))}`).join(", ")}</div>` : ""}</div>`;
+}
 // 업무, 일정에만 있는 칸 (프로젝트 글쓰기와 '만들기' 창이 같이 써요)
 function kindFields(t, dr, pid, pre) {
   const memberOpts = ((D.projects[pid] || {}).members || []).filter((u) => D.users[u]).map((uid) => `<option value="${uid}" ${dr.assignee === uid ? "selected" : ""}>${esc(uName(uid))}${uid === ME.uid ? " (나)" : ""}</option>`).join("");
-  if (t === "task") return `<div class="composer-extra"><label class="cx"><span>담당자</span><select class="input" id="${pre}-assignee" data-bind="assignee" name="assignee"><option value="">선택 안 함</option>${memberOpts}</select></label><label class="cx"><span>마감일</span><input class="input" type="date" id="${pre}-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label><label class="cx"><span>우선순위</span><select class="input" id="${pre}-prio" data-bind="prio" name="prio">${PRIO.map((v) => `<option ${(dr.prio || "보통") === v ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>`;
+  if (t === "task") return `<div class="composer-extra"><label class="cx"><span>담당자</span><select class="input" id="${pre}-assignee" data-bind="assignee" name="assignee"><option value="">선택 안 함</option>${memberOpts}</select></label><label class="cx"><span>마감일</span><input class="input" type="date" id="${pre}-due" data-bind="due" name="due" value="${esc(dr.due || "")}"></label>${repField(dr.repeat, pre)}<label class="cx"><span>우선순위</span><select class="input" id="${pre}-prio" data-bind="prio" name="prio">${PRIO.map((v) => `<option ${(dr.prio || "보통") === v ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>${todoField(dr.todo, pre)}`;
   if (t === "event") return `<div class="composer-extra"><label class="cx"><span>날짜</span><input class="input" type="date" id="${pre}-date" data-bind="date" name="date" value="${esc(dr.date || TODAY())}" required></label><label class="cx"><span>시간</span><input class="input" type="time" id="${pre}-time" data-bind="time" name="time" value="${esc(dr.time || "")}"></label></div>`;
   return "";
 }
@@ -1104,7 +1147,7 @@ function postView(x) {
   let meta = "";
   if (x.kind === "task") {
     meta = `<div class="post-meta"><div class="status-btns">${STATUS.map((s) => `<button class="${x.status === s ? "on" : ""}" data-act="taskStatus" data-id="${x.id}" data-v="${s}">${s}</button>`).join("")}</div>
-      <label class="prog" title="진척도"><input type="range" min="0" max="100" step="10" value="${x.prog || (x.status === "완료" ? 100 : 0)}" data-act-change="taskProg" data-id="${x.id}"><span>${x.prog || (x.status === "완료" ? 100 : 0)}%</span></label>${prioChip(x)}${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>`;
+      ${todoList(x).length ? "" : `<label class="prog" title="진척도"><input type="range" min="0" max="100" step="10" value="${progOf(x)}" data-act-change="taskProg" data-id="${x.id}"><span>${progOf(x)}%</span></label>`}${prioChip(x)}${x.repeat ? `<span class="chip">🔁 ${esc(repL(x))}</span>` : ""}${x.assignee ? `<span class="chip">담당 ${esc(uName(x.assignee))}</span>` : '<span class="chip gray">담당자 없음</span>'}${x.due ? `<span class="chip ${x.due < TODAY() && x.status !== "완료" ? "bad" : ""}">마감 ${fmtDate(x.due)}</span>` : ""}</div>${todoView(x)}`;
   } else if (x.kind === "event") {
     meta = `<div class="post-meta"><span class="chip" style="color:#3156b5;border-color:#c9d6f5">📅 ${x.date ? fmtDate(x.date) : ""} ${esc(x.time || "")}</span></div>`;
   }
@@ -1119,25 +1162,34 @@ function postView(x) {
 }
 const linkify = (s) => s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline">$1</a>');
 
-function taskTable(list, showProject) {
-  const f = ui.taskFilter;
-  const rows = list.filter((x) => f === "all" || x.status === f).sort((a, b) => (STATUS.indexOf(a.status) - STATUS.indexOf(b.status)) || (a.due || "9").localeCompare(b.due || "9"));
-  return `<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><div class="seg">${[["all", "전체"], ...STATUS.map((s) => [s, s])].map(([k, l]) => `<button class="${f === k ? "on" : ""}" data-act="taskFilter" data-v="${k}">${l} ${k === "all" ? list.length : list.filter((x) => x.status === k).length}</button>`).join("")}</div></div>
-  <div class="card table-wrap"><table class="task-table"><thead><tr><th>상태</th><th>업무</th>${showProject ? '<th class="hide-m">프로젝트</th>' : ""}<th>담당자</th><th class="hide-m">진척도</th><th class="hide-m">마감일</th></tr></thead><tbody>
-  ${rows.map((x) => `<tr><td><select class="input" style="padding:4px 6px;width:auto;font-size:13px" data-act-change="taskStatus" data-id="${x.id}">${STATUS.map((s) => `<option ${x.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
-    <td>${prioChip(x)}<a href="#/project/${x.projectId}" data-act="openPost" data-id="${x.id}" style="font-weight:600">${esc(x.title)}</a><div class="muted hide-pc" style="font-size:12px">${x.due ? "마감 " + fmtDate(x.due) : ""}</div></td>
-    ${showProject ? `<td class="hide-m"><span class="row" style="gap:6px"><span class="dot" style="background:${(D.projects[x.projectId] || {}).color}"></span><span class="ellipsis" style="max-width:220px">${esc((D.projects[x.projectId] || {}).name || "")}</span></span></td>` : ""}
-    <td>${x.assignee ? `<span class="row" style="gap:6px">${avatar(x.assignee, "sm")}<span class="hide-m">${esc(uName(x.assignee))}</span></span>` : '<span class="muted">-</span>'}</td>
-    <td class="hide-m"><span class="pbar"><i style="width:${x.prog || (x.status === "완료" ? 100 : 0)}%"></i></span><span class="muted" style="font-size:12px;margin-left:6px">${x.prog || (x.status === "완료" ? 100 : 0)}%</span></td>
-    <td class="hide-m ${x.due && x.due < TODAY() && x.status !== "완료" ? "" : ""}" style="${x.due && x.due < TODAY() && x.status !== "완료" ? "color:var(--bad);font-weight:700" : ""}">${x.due ? fmtDate(x.due) : "-"}</td></tr>`).join("") || `<tr><td colspan="5"><div class="empty">업무가 없어요</div></td></tr>`}
-  </tbody></table></div>`;
+// 업무 목록: 마감일로 묶은 목록 / 상태별 보드 (보드는 PC에서 끌어서 옮길 수 있어요)
+function taskRow(x, showProject) {
+  const t = TODAY(); const done = x.status === "완료"; const l = todoList(x); const late = x.due && x.due < t && !done;
+  return `<div class="trow ${done ? "done" : ""}" data-act="openPost" data-id="${x.id}"><button class="tick ${done ? "on" : ""}" data-act="quickDone" data-id="${x.id}" title="${done ? "완료 취소" : "완료로 바꾸기"}" aria-label="${done ? "완료 취소" : "완료로 바꾸기"}"></button>
+    <div class="grow" style="min-width:0"><div class="tt">${prioChip(x)}<span>${esc(x.title)}</span></div>
+      <div class="ts">${x.due ? `<span class="${late ? "late" : x.due === t && !done ? "today" : ""}">${late ? `${dayGap(x.due)}일 지남` : x.due === t ? "오늘까지" : fmtDate(x.due)}</span>` : ""}${x.repeat ? `<span>🔁 ${esc(repL(x))}</span>` : ""}${l.length ? `<span>☑ ${l.filter((i) => i.d).length}/${l.length}</span>` : progOf(x) && !done ? `<span>${progOf(x)}%</span>` : ""}${showProject ? `<span class="ellipsis"><i class="dot" style="background:${(D.projects[x.projectId] || {}).color}"></i> ${esc((D.projects[x.projectId] || {}).name || "")}</span>` : ""}</div></div>
+    <select class="st-pill s-${STATUS.indexOf(x.status)}" data-act="noop" data-act-change="taskStatus" data-id="${x.id}" aria-label="상태">${STATUS.map((v) => `<option ${x.status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+    ${x.assignee ? avatar(x.assignee, "sm") : '<span class="avatar sm none" title="담당자 없음">?</span>'}</div>`;
+}
+function taskList(list, showProject, pid) {
+  const t = TODAY(); const f = ui.taskFilter; const board = ui.taskView === "board";
+  const byDue = (a, b) => (a.due || "9").localeCompare(b.due || "9") || PRIO.indexOf(a.prio || "보통") - PRIO.indexOf(b.prio || "보통");
+  const doneL = list.filter((x) => x.status === "완료").sort((a, b) => (b.due || "").localeCompare(a.due || "") || b.at - a.at); const doneN = ui.taskDoneAll ? doneL.length : 5;
+  const moreDone = doneL.length > 5 ? `<button class="link td-more" data-act="taskDoneAll">${ui.taskDoneAll ? "접기" : `끝난 업무 ${doneL.length - 5}개 더 보기`}</button>` : "";
+  const bar = `<div class="task-bar"><div class="seg"><button class="${board ? "" : "on"}" data-act="taskView" data-v="list">목록</button><button class="${board ? "on" : ""}" data-act="taskView" data-v="board">보드</button></div>
+    ${board ? "" : `<select class="input feed-filter" data-act-change="taskFilterSel">${[["all", "모든 상태"], ...STATUS.map((v) => [v, v])].map(([k, l]) => `<option value="${k}" ${f === k ? "selected" : ""}>${l} ${k === "all" ? list.length : list.filter((x) => x.status === k).length}</option>`).join("")}</select>`}
+    <span class="grow"></span><button class="btn primary" data-act="quickTask" data-id="${pid || ""}">${ic("plus")} 업무 추가</button></div>`;
+  if (board) return `${bar}<div class="board">${STATUS.map((v, i) => { const l = v === "완료" ? doneL : list.filter((x) => x.status === v).sort(byDue); return `<section class="bcol" data-drop="${v}"><h4><i class="b${i}"></i>${v} <span class="muted">${l.length}</span></h4>${(v === "완료" ? l.slice(0, doneN) : l).map((x) => { const td = todoList(x); const late = x.due && x.due < t && v !== "완료"; return `<div class="bcard" draggable="true" data-act="openPost" data-id="${x.id}">${prioChip(x)}<b>${esc(x.title)}</b>${showProject ? `<div class="muted ellipsis" style="font-size:12px"><i class="dot" style="background:${(D.projects[x.projectId] || {}).color};width:9px;height:9px"></i> ${esc((D.projects[x.projectId] || {}).name || "")}</div>` : ""}<div class="row bfoot">${x.due ? `<span class="chip ${late ? "bad" : "gray"}">${late ? `${dayGap(x.due)}일 지남` : x.due === t ? "오늘까지" : fmtDate(x.due).replace(/ \(.*/, "")}</span>` : ""}${x.repeat ? "<span>🔁</span>" : ""}${td.length ? `<span class="muted">☑ ${td.filter((k) => k.d).length}/${td.length}</span>` : ""}<span class="grow"></span>${x.assignee ? avatar(x.assignee, "sm") : ""}</div></div>`; }).join("") || '<div class="bnone">없음</div>'}${v === "완료" ? moreDone : ""}</section>`; }).join("")}</div>`;
+  const rows = list.filter((x) => f === "all" || x.status === f); const openL = rows.filter((x) => x.status !== "완료").sort(byDue); const wk = addDays(t, 7);
+  const G = [["지난 업무", openL.filter((x) => x.due && x.due < t && x.status !== "보류"), "late"], ["오늘", openL.filter((x) => x.due === t && x.status !== "보류")], ["7일 안에", openL.filter((x) => x.due > t && x.due <= wk && x.status !== "보류")], ["나중에", openL.filter((x) => x.due > wk && x.status !== "보류")], ["마감일 없음", openL.filter((x) => !x.due && x.status !== "보류")], ["보류", openL.filter((x) => x.status === "보류")], ["완료", f === "all" || f === "완료" ? doneL.slice(0, doneN) : [], "end"]].filter((g) => g[1].length);
+  return bar + (G.map(([n, l, c]) => `<div class="tgrp ${c || ""}">${n} <span>${n === "완료" ? doneL.length : l.length}</span></div><div class="card tlist">${l.map((x) => taskRow(x, showProject)).join("")}</div>${n === "완료" ? moreDone : ""}`).join("") || emptyBox("noti", "업무가 없어요", `<button class="btn sm" data-act="quickTask" data-id="${pid || ""}">업무 추가하기</button>`));
 }
 function tasksView() {
-  const all = visiblePosts().filter((x) => x.kind === "task");
-  const list = ui.myTaskOnly ? all.filter((x) => x.assignee === ME.uid || x.author === ME.uid) : all;
-  return `<div class="page"><div class="page-head"><div><h1 class="hide-m">전체 업무</h1><p>참여한 프로젝트의 업무를 한눈에 봐요. 업무는 프로젝트 피드에서 "업무"로 올려요.</p></div>
-    <div class="seg"><button class="${ui.myTaskOnly ? "on" : ""}" data-act="myTaskOnly" data-v="1">내 업무</button><button class="${ui.myTaskOnly ? "" : "on"}" data-act="myTaskOnly" data-v="0">전체</button></div></div>
-    ${taskTable(list, true)}</div>`;
+  const all = visiblePosts().filter((x) => x.kind === "task"); const open = (l) => l.filter((x) => x.status !== "완료").length;
+  const S = { mine: all.filter((x) => x.assignee === ME.uid), asked: all.filter((x) => x.author === ME.uid && x.assignee !== ME.uid), all };
+  return `<div class="page"><div class="page-head hide-m"><h1>전체 업무</h1></div>
+    <div class="tabs">${[["mine", "내가 맡은 업무"], ["asked", "내가 부탁한 업무"], ["all", "전체"]].map(([k, l]) => `<button class="${ui.taskScope === k ? "on" : ""}" data-act="taskScope" data-v="${k}">${l} <span class="muted">${open(S[k])}</span></button>`).join("")}</div>
+    ${taskList(S[ui.taskScope] || all, true, "")}</div>`;
 }
 
 // ── 금일 매출 ──
@@ -1197,7 +1249,8 @@ function calendarView() {
   const first = new Date(y, m - 1, 1); const start = new Date(y, m - 1, 1 - first.getDay());
   const days = new Date(y, m, 0).getDate(); const weeks = Math.ceil((first.getDay() + days) / 7);
   const f = ui.calFilter; const t = TODAY();
-  const evs = allEvents().filter((e) => f === "all" || e.scope === f);
+  const myDue = myOpenTasks().filter((x) => x.due).map((x) => ({ id: x.id, title: x.title, date: x.due, endDate: "", time: "", scope: "task", owner: x.author, memo: "", src: "post", projectId: x.projectId }));
+  const evs = [...allEvents(), ...myDue].filter((e) => f === "all" || e.scope === f);
   let cells = "";
   for (let i = 0; i < weeks * 7; i++) {
     const dd = new Date(start); dd.setDate(start.getDate() + i); const day = ymd(dd);
@@ -1208,12 +1261,12 @@ function calendarView() {
   const selList = eventsOn(evs, ui.calSel);
   return `<div class="page">
     <div class="cal-head"><button class="icon-btn" data-act="calMove" data-v="-1">${ic("back")}</button><h2>${y}년 ${m}월</h2><button class="icon-btn" data-act="calMove" data-v="1">${ic("next")}</button><button class="btn sm" data-act="calMove" data-v="0">오늘</button>
-      <span class="grow"></span><div class="seg">${[["all", "전체"], ["team", "단체"], ["personal", "개인"]].map(([k, l]) => `<button class="${f === k ? "on" : ""}" data-act="calFilter" data-v="${k}">${l}</button>`).join("")}</div>
+      <span class="grow"></span><div class="seg">${[["all", "전체"], ["team", "단체"], ["personal", "개인"], ["task", "내 업무"]].map(([k, l]) => `<button class="${f === k ? "on" : ""}" data-act="calFilter" data-v="${k}">${l}</button>`).join("")}</div>
       <button class="btn primary" data-act="newEvent">${ic("plus").replace("<svg", '<svg width="16" height="16"')} 일정 추가</button></div>
-    <div class="legend" style="margin-bottom:10px"><span><i style="background:var(--accent)"></i>단체(회사·프로젝트)</span><span><i style="background:#3a6fd9"></i>개인 (나만 보여요)</span></div>
+    <div class="legend" style="margin-bottom:10px"><span><i style="background:var(--accent)"></i>단체(회사·프로젝트)</span><span><i style="background:#3a6fd9"></i>개인 (나만 보여요)</span><span><i style="background:#1f9d6b"></i>내 업무 마감일</span></div>
     <div class="cal">${DOW.map((w, i) => `<div class="dow ${i === 0 ? "sun" : i === 6 ? "sat" : ""}">${w}</div>`).join("")}${cells}</div>
     <section class="card" style="margin-top:16px"><div class="card-head"><h3>${fmtDate(ui.calSel)}</h3><button class="link" data-act="newEvent">＋ 이 날 일정 추가</button></div><div class="card-body">
-      ${selList.map((e) => `<div class="list-item" ${e.src === "cal" ? `data-act="openEvent" data-id="${e.id}" style="cursor:pointer"` : ""}><span class="chip ${e.scope === "personal" ? "" : "accent"}" ${e.scope === "personal" ? 'style="color:#3156b5;border-color:#c9d6f5"' : ""}>${e.scope === "personal" ? "개인" : "단체"}</span><div class="grow"><div class="title">${esc(e.title)}</div><div class="sub">${[e.time, e.endDate ? `~ ${fmtDate(e.endDate)}` : "", e.projectId ? (D.projects[e.projectId] || {}).name : "", uName(e.owner), e.memo].filter(Boolean).map(esc).join(" · ")}</div></div>${e.src === "post" ? `<a class="link" href="#/project/${e.projectId}">프로젝트 보기</a>` : ""}</div>`).join("") || '<div class="empty">일정이 없어요</div>'}
+      ${selList.map((e) => `<div class="list-item" data-act="${e.src === "cal" ? "openEvent" : "openPost"}" data-id="${e.id}" style="cursor:pointer"><span class="chip ${e.scope === "personal" ? "" : e.scope === "task" ? "good" : "accent"}" ${e.scope === "personal" ? 'style="color:#3156b5;border-color:#c9d6f5"' : ""}>${e.scope === "personal" ? "개인" : e.scope === "task" ? "업무 마감" : "단체"}</span><div class="grow"><div class="title">${esc(e.title)}</div><div class="sub">${[e.time, e.endDate ? `~ ${fmtDate(e.endDate)}` : "", e.projectId ? (D.projects[e.projectId] || {}).name : "", uName(e.owner), e.memo].filter(Boolean).map(esc).join(" · ")}</div></div></div>`).join("") || '<div class="empty">일정이 없어요</div>'}
     </div></section></div>`;
 }
 
@@ -2061,12 +2114,24 @@ const A = {
   todayAll: () => { ui.todayAll = !ui.todayAll; schedule(); },
   toastUndo: () => { const f = toast.undo; toast.undo = null; $("#toast").hidden = true; if (f) f(); },
   mustCall: (el) => { const x = D.posts[el.dataset.id]; if (!x) return; const c = $(`#post-${x.id} .comments`); if (c) c.hidden = false; ui.openComments[x.id] = true; const i = document.getElementById("cm-" + x.id); if (i) { i.value = mustLeft(x).map((u) => "@" + uName(u)).join(" ") + " 확인 부탁드려요"; i.focus(); } toast("등록을 누르면 아직인 사람에게 알림이 가요"); },
-  quickDone: (el, ev) => { if (ev) ev.preventDefault(); const x = D.posts[el.dataset.id]; if (x) setTask(x, "완료"); },
+  todoSample: (el) => { const i = document.getElementById(el.dataset.k); if (!i) return; i.value = [i.value.trim(), ...TODO_SAMPLES[el.dataset.v]].filter(Boolean).join("\n"); i.rows = Math.min(10, i.value.split("\n").length + 1); i.dispatchEvent(new Event("input", { bubbles: true })); },
+  todoTick: (el) => {
+    const x = D.posts[el.dataset.id]; const k = el.dataset.t; const i = x && (x.todo || {})[k]; if (!i) return; const on = !i.d;
+    const l = todoList(x); const n = l.filter((v) => (v.id === k ? on : v.d)).length;
+    Store.patch("posts", x.id, { ["todo." + k + ".d"]: on ? Date.now() : 0, ["todo." + k + ".by"]: on ? ME.uid : "", prog: Math.round((n / l.length) * 100), ...(on && x.status === "요청" ? { status: "진행" } : {}) });
+  },
+  todoDel: (el) => { const x = D.posts[el.dataset.id]; if (!x || !confirm("이 할 일을 지울까요?")) return; const todo = { ...x.todo }; delete todo[el.dataset.t]; Store.patch("posts", x.id, { todo }); },
+  taskView: (el) => { ui.taskView = el.dataset.v; lsSet("gw-taskView", ui.taskView); schedule(); },
+  taskScope: (el) => { ui.taskScope = el.dataset.v; schedule(); },
+  taskDoneAll: () => { ui.taskDoneAll = !ui.taskDoneAll; schedule(); },
+  quickTask: (el) => { ui.quick = { kind: "task", pid: el.dataset.id || "" }; openModal(quickView()); attDraw(); },
+  quickDone: (el, ev) => { if (ev) ev.preventDefault(); const x = D.posts[el.dataset.id]; if (x) setTask(x, x.status === "완료" ? "진행" : "완료"); },
   taskStatus: (el) => { const v = el.dataset.v || el.value; const x = D.posts[el.dataset.id]; if (x) setTask(x, v); },
   taskProg: (el) => { const n = Number(el.value); const x = D.posts[el.dataset.id]; const p = { prog: n }; if (x && n === 100 && x.status !== "완료") p.status = "완료"; else if (x && n > 0 && n < 100 && x.status === "요청") p.status = "진행"; Store.patch("posts", el.dataset.id, p); },
   filesQ: (el) => { ui.fq = el.value; schedule(); },
-  taskFilter: (el) => { ui.taskFilter = el.dataset.v; schedule(); },
-  myTaskOnly: (el) => { ui.myTaskOnly = el.dataset.v === "1"; schedule(); },
+  noop: () => {},
+  taskFilterSel: (el) => { ui.taskFilter = el.value; schedule(); },
+
   react: (el) => {
     const x = D.posts[el.dataset.id]; if (!x) return; const fld = RX_FIELD[el.dataset.v]; const nv = (x[fld] || {})[ME.uid] ? null : Date.now();
     x[fld] = { ...(x[fld] || {}), [ME.uid]: nv }; schedule();
@@ -2220,6 +2285,12 @@ const A = {
 // 업무 상태 바꾸기 (완료하면 되돌리기 단추가 잠깐 떠요)
 function setTask(x, v) {
   const before = { status: x.status || "요청", prog: x.prog || 0 };
+  if (v === "완료" && x.repeat) { // 반복 업무: 끝낸 기록을 남기고 다음 날짜로 다시 열려요
+    const due = nextDue(x.repeat, x.due, x.repDay); const back = { ...before, due: x.due || "", doneLog: x.doneLog || [], ...(x.todo ? { todo: x.todo } : {}) };
+    const p = { status: "요청", prog: 0, due, doneLog: [...(x.doneLog || []).slice(-59), { at: Date.now(), uid: ME.uid, due: x.due || "" }] };
+    if (x.todo) p.todo = Object.fromEntries(Object.entries(x.todo).map(([k, i]) => [k, { ...i, d: 0, by: "" }]));
+    return Store.patch("posts", x.id, p).then((ok) => { if (ok !== false) toast(`완료했어요. 다음은 ${fmtDate(due)}이에요`, () => Store.patch("posts", x.id, back)); });
+  }
   Store.patch("posts", x.id, v === "완료" ? { status: v, prog: 100 } : before.status === "완료" ? { status: v, prog: 0 } : { status: v }).then((ok) => { if (ok !== false && v === "완료" && before.status !== "완료") toast("완료했어요", () => Store.patch("posts", x.id, before)); });
 }
 // 글, 업무, 일정 올리기 (프로젝트 글쓰기와 '만들기' 창이 같이 써요). 올렸으면 true
@@ -2230,7 +2301,7 @@ async function createPost(f, pid, k, key, btnSel) {
   if (k !== "post" && !title) { toast("제목을 적어 주세요"); return false; }
   const x = { projectId: pid, kind: k, title, body, author: ME.uid, at: Date.now(), pinned: !!fd.get("pinned"), comments: [] };
   if (fd.get("must")) x.must = true;
-  if (k === "task") Object.assign(x, { status: "요청", assignee: fd.get("assignee") || "", due: fd.get("due") || "", prio: fd.get("prio") || "보통" });
+  if (k === "task") Object.assign(x, { status: "요청", ...taskData(fd) });
   if (k === "event") Object.assign(x, { date: fd.get("date") || TODAY(), time: fd.get("time") || "" });
   const postId = rid(); const label = (t) => { const b = $(btnSel); if (b) b.textContent = t; };
   ui.posting = true;
@@ -2289,9 +2360,13 @@ const F = {
     const title = (fd.get("title") || "").trim(), body = (fd.get("body") || "").trim();
     if (x.kind !== "post" && !title) return toast("제목을 적어 주세요");
     const p = { title, body, editedAt: Date.now() }; if (!!x.must !== !!fd.get("must")) p.must = !!fd.get("must");
-    if (x.kind === "task") Object.assign(p, { assignee: fd.get("assignee") || "", due: fd.get("due") || "", prio: fd.get("prio") || "보통" });
+    if (x.kind === "task") Object.assign(p, taskData(fd, x));
     if (x.kind === "event") Object.assign(p, { date: fd.get("date") || x.date, time: fd.get("time") || "" });
     okToast(Store.patch("posts", x.id, p), "수정했어요").then((ok) => { if (ok) { closeModal(); schedule(); } });
+  },
+  todoAdd: (f) => {
+    const t = f.t.value.trim(); const x = D.posts[f.dataset.id]; if (!t || !x) return; f.t.value = "";
+    const o = todoList(x).reduce((a, i) => Math.max(a, i.o || 0), 0) + 1; Store.patch("posts", x.id, x.todo ? { ["todo.t" + rid()]: { o, t, d: 0, by: "" } } : { todo: { ["t" + rid()]: { o, t, d: 0, by: "" } } });
   },
   comment: (f) => {
     const text = f.text.value.trim(); if (!text) return; const x = D.posts[f.dataset.id];
@@ -2357,6 +2432,12 @@ document.addEventListener("click", (ev) => {
   if (!el) return;
   const fn = A[el.dataset.act]; if (fn) fn(el, ev);
 });
+// 보드: 카드를 끌어서 상태 바꾸기
+let dragId = null; const dropOff = () => $$(".bcol.over").forEach((c) => c.classList.remove("over"));
+document.addEventListener("dragstart", (ev) => { const c = ev.target.closest && ev.target.closest(".bcard"); if (!c) return; dragId = c.dataset.id; c.classList.add("drag"); if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", ""); } });
+document.addEventListener("dragover", (ev) => { const c = dragId && ev.target.closest && ev.target.closest(".bcol"); if (!c) return; ev.preventDefault(); if (!c.classList.contains("over")) { dropOff(); c.classList.add("over"); } });
+document.addEventListener("drop", (ev) => { const c = dragId && ev.target.closest && ev.target.closest(".bcol"); if (!c) return; ev.preventDefault(); const x = D.posts[dragId]; if (x && x.status !== c.dataset.drop) setTask(x, c.dataset.drop); });
+document.addEventListener("dragend", () => { dragId = null; dropOff(); $$(".bcard.drag").forEach((c) => c.classList.remove("drag")); });
 document.addEventListener("change", (ev) => { const el = ev.target.closest("[data-act-change]"); if (el && A[el.dataset.actChange]) A[el.dataset.actChange](el, ev); });
 document.addEventListener("input", (ev) => { const ai = ev.target.dataset && ev.target.dataset.actInput; if (ai && A[ai]) A[ai](ev.target); });
 document.addEventListener("input", (ev) => { const b = ev.target.dataset && ev.target.dataset.bind; if (b) { const f = ev.target.closest("form"); draftOf(f && f.dataset.form === "post" ? f.dataset.id : "_quick")[b] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value; saveDrafts(); } const w = ev.target.dataset && ev.target.dataset.aw; if (w && ui.aw) awSet(w, ev.target.value); });
