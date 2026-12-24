@@ -703,9 +703,9 @@ html.wl-on .shell .dropdown { z-index: 40; }
 .side-menu a { border-radius: 10px; padding: 9px 12px; transition: background .12s; }
 .side-sec { letter-spacing: .2px; }
 .input:focus, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid rgba(179,84,47,.25); outline-offset: 1px; }
-.composer-body input:focus, .composer-body textarea:focus { outline: 0; }
+.composer-body input:focus, .composer-body textarea:focus, .search input:focus-visible { outline: 0; }
 .topbar .search { transition: box-shadow .15s; }
-.topbar .search:focus-within { box-shadow: 0 0 0 3px rgba(179,84,47,.12); }
+.search:focus-within { box-shadow: 0 0 0 3px rgba(179,84,47,.12); }
 .card-head h3 { letter-spacing: -.2px; }
 .chip { border-radius: 999px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #e0d6ce; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; } ::-webkit-scrollbar-track { background: transparent; }
