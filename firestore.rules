@@ -308,5 +308,89 @@ service cloud.firestore {
             && request.resource.data.used == true
             && request.resource.data.usedBy == request.auth.uid);
     }
+
+    // ══ 꽃밥마켓 시재 장부 (goodbabstory.github.io/sijae) ══
+    // 꽃밥워크와 별개인 전용 아이디(sijae_users)로만 써요. 꽃밥워크 직원, 임원 아이디로는 읽지도 쓰지도 못해요.
+    // · 관리자(admin): 모두 보기, 적기, 고치기, 지우기(지움 표시), 아이디 관리
+    // · 마켓용(market): 모두 보기, 새 줄 추가, 오늘 자기가 적은 줄 고치기. 지난 줄, 지우기, 시작 금액, 설정은 못 해요
+    function sjPath() { return /databases/$(database)/documents/sijae_users/$(request.auth.uid); }
+    function sjUser() { return authed() && exists(sjPath()) && get(sjPath()).data.active == true; }
+    function sjAdmin() { return sjUser() && get(sjPath()).data.role == 'admin'; }
+    // 처음 한 번 관리자 정하기와 옮기기: 꽃밥워크 관리자만, 시작 표시(boot)가 생기기 전까지만
+    function sjSetup() { return isAdmin() && !exists(/databases/$(database)/documents/sijae_meta/boot); }
+    function kstDay() { let t = request.time + duration.value(9, 'h'); return string(t.year()) + '-' + p2(t.month()) + '-' + p2(t.day()); }
+    function sjSameDay(a, b) { return (a + duration.value(9, 'h')).date() == (b + duration.value(9, 'h')).date(); }
+    function sjDay(d) { return d is string && d.matches('20[0-9][0-9]-[01][0-9]-[0-3][0-9]') && d <= kstDay(); }
+    function sjText(v, n) { return v is string && v.size() > 0 && v.size() <= n; }
+    // 새 줄: 정해진 칸만, 오늘까지의 날짜, 1원 이상, 내 이름표(uid)로
+    function sjNewRow(r) {
+      return r.keys().hasOnly(['d', 't', 'desc', 'amt', 'by', 'uid', 'o', 'eb', 'et', '_del', 'at'])
+        && sjDay(r.d) && r.d >= get(/databases/$(database)/documents/sijae_meta/book).data.from
+        && r.t in ['in', 'out'] && sjText(r.desc, 60) && sjText(r.by, 40)
+        && r.amt is int && r.amt > 0 && r.amt < 100000000 && r.o is int
+        && r.uid == request.auth.uid && r.eb == null && r.et == null && r._del == false && r.at == request.time;
+    }
+    // 마켓용이 고치기: 자기가 오늘(한국 시각, 서버에 적힌 때) 적은 줄만. 날짜, 내용, 금액만 바뀌고,
+    // 고치기 전과 후가 그대로 담긴 이력(lg)을 같은 저장에서 함께 남겨야 해요
+    function sjSame(a, b) { return a.d == b.d && a.t == b.t && a.desc == b.desc && a.amt == b.amt; }
+    function sjEdit(id, a, r) {
+      let l = getAfter(/databases/$(database)/documents/sijae_log/$(r.lg)).data;
+      return a.uid == request.auth.uid && a._del == false && sjSameDay(a.at, request.time)
+        && r.diff(a).affectedKeys().hasOnly(['d', 't', 'desc', 'amt', 'eb', 'et', 'lg'])
+        && sjDay(r.d) && r.d >= get(/databases/$(database)/documents/sijae_meta/book).data.from
+        && r.t in ['in', 'out'] && sjText(r.desc, 60) && r.amt is int && r.amt > 0 && r.amt < 100000000
+        && sjText(r.eb, 40) && r.et is int
+        && l.ref == id && l.uid == request.auth.uid && l.at == request.time && sjSame(l.before, a) && sjSame(l.after, r);
+    }
+    function sjEditLog(id, l) {
+      let r = getAfter(/databases/$(database)/documents/sijae_rows/$(l.ref)).data;
+      return l.keys().hasOnly(['kind', 'ref', 'before', 'after', 'note', 'uid', 'byName', 'at']) && l.kind == '기록' && sjText(l.byName, 40)
+        && l.note == '고침' && r.lg == id && r.uid == request.auth.uid;
+    }
+    function sjNewCheck(c) {
+      return c.keys().hasOnly(['d', 'ts', 'cnt', 'book', 'memo', 'by', 'uid', '_del', 'at'])
+        && sjDay(c.d) && c.ts is int && c.cnt is int && c.cnt >= 0 && c.book is int && (c.memo == null || sjText(c.memo, 80))
+        && sjText(c.by, 40) && c.uid == request.auth.uid && c._del == false && c.at == request.time;
+    }
+    match /sijae_rows/{id} {
+      allow read: if sjUser();
+      allow create: if sjAdmin() || (sjUser() && sjNewRow(request.resource.data)) || sjSetup();
+      allow update: if sjAdmin() || (sjUser() && sjEdit(id, resource.data, request.resource.data));
+      allow delete: if false;
+    }
+    match /sijae_checks/{id} {
+      allow read: if sjUser();
+      allow create: if (sjUser() && sjNewCheck(request.resource.data)) || sjSetup();
+      allow update, delete: if false;
+    }
+    match /sijae_meta/{doc} {
+      allow get: if doc == 'boot' || sjUser();
+      allow create: if sjSetup() || (doc != 'boot' && sjAdmin());
+      allow update: if doc != 'boot' && sjAdmin();
+      allow delete: if false;
+    }
+    // 고친 이력: 관리자만 읽어요. 마켓용은 자기 줄을 고칠 때만 함께 남겨요. 추가만 되고 고치거나 지울 수 없어요
+    match /sijae_log/{id} {
+      allow read: if sjAdmin();
+      allow create: if request.resource.data.uid == request.auth.uid && request.resource.data.at == request.time && (sjAdmin() || (sjUser() && sjEditLog(id, request.resource.data)));
+      allow update, delete: if false;
+    }
+    // 아이디 → 로그인 주소. 하나씩만 읽을 수 있고 목록은 못 봐요
+    match /sijae_login/{key} {
+      allow get: if true;
+      allow list: if false;
+      // 꽃밥워크 관리자는 시재 장부 관리자 비밀번호를 잊었을 때 새로 잇는 용도로만
+      allow create, update: if sjAdmin() || isAdmin();
+      allow delete: if false;
+    }
+    match /sijae_users/{uid} {
+      allow get: if (authed() && request.auth.uid == uid) || sjAdmin() || isAdmin();
+      allow list: if sjAdmin() || isAdmin();
+      // 시재 장부 관리자는 마켓용만 만들고, 관리자는 꽃밥워크 관리자(처음 정하기, 비밀번호 잊었을 때)만 만들어요
+      allow create: if (sjAdmin() && request.resource.data.role == 'market') || (isAdmin() && request.resource.data.role == 'admin');
+      allow update: if request.resource.data.role == resource.data.role && request.resource.data.name == resource.data.name
+        && ((sjAdmin() && resource.data.role == 'market') || (isAdmin() && resource.data.role == 'admin' && request.resource.data.active == false));
+      allow delete: if false;
+    }
   }
 }
