@@ -2638,7 +2638,8 @@ document.addEventListener("keydown", (ev) => {
   if (ni >= ui.aw.rows.length) { ui.aw.rows.push({}); awRedraw(); }
   setTimeout(() => { const nx = $(`[data-aw="rows.${ni}.${k}"]`) || $$(`[data-aw^="rows.${ni}."]`)[0]; if (nx) nx.focus(); }, 30);
 });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if (modalRoot.innerHTML || dialogRoot.innerHTML) return; else if (ui.pop) { ui.pop = null; schedule(); } } });
+document.addEventListener("click", (ev) => { if (ev.target.classList && ev.target.classList.contains("dlg-bg") && $(".msg-menu", dialogRoot)) closeDialog(); }); // 메시지 메뉴는 바깥을 눌러도 닫혀요
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { if ($(".msg-menu", dialogRoot)) return closeDialog(); if (modalRoot.innerHTML || dialogRoot.innerHTML) return; else if (ui.pop) { ui.pop = null; schedule(); } } });
 window.addEventListener("popstate", (ev) => {
   const st = ev.state || {}; if (lastHash !== null && location.hash !== lastHash) return; // 화면이 바뀌는 것은 hashchange가 맡아요
   if (modalRoot.innerHTML && !st.gwModal) {
@@ -2646,10 +2647,11 @@ window.addEventListener("popstate", (ev) => {
     if (ui.pwDone) { pushModal(); toast("비밀번호를 다 전달한 뒤 '다 전달했어요'를 눌러 주세요"); return; }
     closeModal(); schedule(); return;
   }
+  if (dialogRoot.innerHTML) { closeDialog(); if (ui.room && !st.gwRoom && isMobile() && route().name === "chat") try { history.pushState({ gwRoom: 1 }, "", location.href); } catch (e) { /* 무시 */ } return; } // 메시지 메뉴만 닫고 방은 그대로
   if (!modalRoot.innerHTML && st.gwModal) { history.back(); return; }
   if (ui.room && !st.gwRoom && !st.gwModal && isMobile() && route().name === "chat") { ui.room = null; schedule(); }
 });
-window.addEventListener("hashchange", () => { ui.pop = null; ui.composeOpen = false; const r = route(); if (r.name !== "project") ui.projTab = "feed"; if (r.name !== "chat" && isMobile()) ui.room = null; closeModal(); render(); });
+window.addEventListener("hashchange", () => { ui.pop = null; ui.composeOpen = false; const r = route(); if (r.name !== "project") ui.projTab = "feed"; if (r.name !== "chat" && isMobile()) ui.room = null; if (dialogRoot.innerHTML) closeDialog(); closeModal(); render(); });
 let wasMobile = isMobile();
 window.addEventListener("resize", () => { if (isMobile() !== wasMobile) { wasMobile = isMobile(); schedule(); } else syncWorklog(); });
 
