@@ -2401,7 +2401,7 @@ const A = {
   modalBg: () => {}, // 바깥을 눌러도 닫히지 않아요 (닫기 버튼으로만)
   closeDialog: () => closeDialog(),
   // 홈 화면 앱에는 새로고침 버튼이 없어서: 저장해 둔 파일을 비우고 다시 불러와요
-  hardReload: async () => { try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); const rs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : []; for (const r of rs) await r.update(); } catch (e) { /* 무시 */ } location.reload(); },
+  hardReload: async () => { try { if (window.caches) for (const k of await caches.keys()) if (k.startsWith("goodbab-work")) await caches.delete(k); const rs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : []; for (const r of rs) await r.update(); } catch (e) { /* 무시 */ } location.reload(); },
   installHelp: () => openModal(`<div class="modal-head"><h3>홈 화면에 추가하기</h3><button class="icon-btn" aria-label="닫기" data-act="closeModal">✕</button></div><div class="modal-body"><p><b>아이폰 (사파리)</b><br>아래 공유 버튼 <b>⬆︎</b> → <b>홈 화면에 추가</b></p><p><b>안드로이드 (크롬)</b><br>오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b></p><p class="muted">추가하면 카톡처럼 아이콘을 눌러 바로 열 수 있어요.</p></div><div class="modal-foot"><button class="btn primary" data-act="closeModal">확인</button></div>`),
 };
 
