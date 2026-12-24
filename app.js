@@ -117,9 +117,9 @@ const Demo = {
   },
   loadReads() { let v = null; try { v = JSON.parse(localStorage.getItem(this.key + "-reads-" + ME.uid) || "null"); } catch (e) { /* 무시 */ } Object.assign(NOTI, { reads: v || { allAt: 0, r: {} }, known: null, ready: false, pill: 0 }); setTimeout(() => { NOTI.ready = true; }, 1000); },
   save() { try { localStorage.setItem(this.key, JSON.stringify(D)); } catch (e) { /* 무시 */ } },
-  async put(c, id, data) { D[c][id] = { ...clean(data), id }; this.save(); schedule(); },
-  async patch(c, id, p) { if (!D[c][id]) return; D[c][id] = { ...D[c][id], ...clean(p) }; this.save(); schedule(); },
-  async del(c, id) { delete D[c][id]; this.save(); schedule(); },
+  async put(c, id, data) { D[c][id] = { ...clean(data), id }; this.save(); schedule(); return true; },
+  async patch(c, id, p) { if (!D[c][id]) return false; D[c][id] = { ...D[c][id], ...clean(p) }; this.save(); schedule(); return true; },
+  async del(c, id) { delete D[c][id]; this.save(); schedule(); return true; },
   switchUser(uid) { ME = D.users[uid]; this.loadReads(); try { localStorage.setItem(this.key + "-me", uid); } catch (e) { /* 무시 */ } schedule(); },
   reset() { try { localStorage.removeItem(this.key); } catch (e) { /* 무시 */ } Object.assign(D, seed(), { invites: {} }); D.allUsers = { ...D.users }; ME = D.users[ME.uid] || D.users.u2; schedule(); },
 };
@@ -137,9 +137,9 @@ const FB = {
     this.ready = true;
   },
   col(c) { return this.fs.collection("work_" + c); },
-  async put(c, id, data) { await this.col(c).doc(id).set(clean(data)).catch(fbErr); },
-  async patch(c, id, p) { await this.col(c).doc(id).update(clean(p)).catch(fbErr); },
-  async del(c, id) { await this.col(c).doc(id).delete().catch(fbErr); },
+  put(c, id, data) { return saved(this.col(c).doc(id).set(clean(data))); },
+  patch(c, id, p) { return saved(this.col(c).doc(id).update(clean(p))); },
+  del(c, id) { return saved(this.col(c).doc(id).delete()); },
   // 업무일지와 같은 방식으로 로그인 (아이디 → loginIndex → 이메일)
   async login(name, pw) {
     const key = [...new TextEncoder().encode(String(name).normalize("NFC").trim())].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -154,6 +154,14 @@ const FB = {
     try { await this.auth.signInWithEmailAndPassword(idx.email, pw); } catch (e) {
       throw new Error(/network/.test(e.code || "") ? "네트워크 연결을 확인해 주세요." : "아이디 또는 비밀번호가 맞지 않아요.");
     }
+  },
+  // 비밀번호 바꾸기. 처음 로그인(임시 비밀번호)이면 바꾸기 전에는 앱을 쓸 수 없어요
+  async changePw(old, pw) {
+    const u = this.auth.currentUser;
+    try { await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, old)); } catch (e) { throw new Error(/network/.test(e.code || "") ? "네트워크 연결을 확인해 주세요." : /too-many/.test(e.code || "") ? "여러 번 틀려서 잠시 막혔어요. 조금 뒤에 다시 해 주세요." : "지금 비밀번호가 맞지 않아요."); }
+    try { await u.updatePassword(pw); } catch (e) { throw new Error(e.code === "auth/weak-password" ? "비밀번호가 너무 쉬워요. 다른 것으로 정해 주세요." : "비밀번호를 바꾸지 못했어요. 다시 해 주세요."); }
+    try { await this.fs.doc("users/" + u.uid).update({ mustChangePw: false }); } catch (e) { console.error(e); throw new Error("비밀번호는 바뀌었는데 마무리가 안 됐어요. 새로고침한 뒤 새 비밀번호로 다시 로그인해 주세요."); }
+    ME = { ...ME, mustChangePw: false };
   },
   // 초대 링크로 가입: 업무일지와 같은 형식의 계정을 만들어요 (아이디 → u{16진수}.1@도메인)
   async join(token, id, pw) {
@@ -277,12 +285,27 @@ const FB = {
   },
 };
 function fbErr(e) { console.error(e); toast(e && e.code === "permission-denied" ? "권한이 없어요. 관리자에게 Firebase 규칙을 확인해 달라고 해 주세요." : "저장하지 못했어요."); }
+// 저장이 끝났는지 알려 줘요: true 저장됨 / false 실패(이미 안내함) / "late" 연결이 느려서 기다리는 중(연결되면 저장돼요)
+function saved(p) {
+  let t; const late = new Promise((r) => { t = setTimeout(() => { toast("인터넷 연결이 느려요. 화면을 닫지 말고 기다려 주세요. 연결되면 저장돼요."); r("late"); }, 10000); });
+  return Promise.race([p.then(() => true, (e) => { fbErr(e); return false; }), late]).finally(() => clearTimeout(t));
+}
+// 저장된 것을 확인한 뒤에만 완료 문구를 띄워요
+const okToast = async (p, msg) => { const ok = await p; if (ok === true) toast(msg); return ok !== false; };
 const Store = {
   put: (...a) => (MODE === "fb" ? FB : Demo).put(...a), patch: (...a) => (MODE === "fb" ? FB : Demo).patch(...a), del: (...a) => (MODE === "fb" ? FB : Demo).del(...a),
   // 직원 계정(users)은 업무일지와 같이 써요. 관리자만 고칠 수 있어요.
   async user(uid, p) {
-    if (MODE === "fb") return FB.fs.doc("users/" + uid).update(clean(p)).catch(fbErr);
-    D.allUsers[uid] = { ...D.allUsers[uid], ...clean(p) }; D.users = Object.fromEntries(Object.entries(D.allUsers).filter(([, u]) => u.active !== false)); if (ME.uid === uid) ME = D.allUsers[uid]; Demo.save(); schedule();
+    if (MODE === "fb") return saved(FB.fs.doc("users/" + uid).update(clean(p)));
+    D.allUsers[uid] = { ...D.allUsers[uid], ...clean(p) }; D.users = Object.fromEntries(Object.entries(D.allUsers).filter(([, u]) => u.active !== false)); if (ME.uid === uid) ME = D.allUsers[uid]; Demo.save(); schedule(); return true;
+  },
+  // 임시 비밀번호 만들기: 서버 기능(functions/resetStaffPassword)이 무작위로 만들어 한 번만 돌려줘요
+  async resetPw(uids) {
+    if (MODE !== "fb") { const done = uids.map((uid) => { const u = D.allUsers[uid]; D.allUsers[uid] = { ...u, active: true, mustChangePw: true, pwHold: false }; return { uid, name: dn(u), id: u.name, pw: "체험판" + rid().slice(-5) }; }); D.users = Object.fromEntries(Object.entries(D.allUsers).filter(([, u]) => u.active !== false)); Demo.save(); schedule(); return { done, failed: [] }; }
+    try {
+      if (!firebase.functions) await FB.loadScript("https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js");
+      return (await firebase.app().functions("asia-northeast3").httpsCallable("resetStaffPassword")({ uids })).data;
+    } catch (e) { console.error(e); throw new Error(/not-found|internal|unavailable/.test(e.code || "") ? "임시 비밀번호를 만드는 서버 기능에 연결하지 못했어요. 서버 기능을 올렸는지 확인해 주세요." : e.message || "만들지 못했어요. 다시 해 주세요."); }
   },
   // 알림 읽음 표시 (계정마다 work_reads/{uid})
   async reads(patch, replace) {
@@ -290,8 +313,8 @@ const Store = {
     try { localStorage.setItem(Demo.key + "-reads-" + ME.uid, JSON.stringify(NOTI.reads)); } catch (e) { /* 무시 */ }
   },
   async invite(id, data) {
-    if (MODE === "fb") return (data ? FB.fs.doc("work_invites/" + id).set(clean(data)) : FB.fs.doc("work_invites/" + id).delete()).catch(fbErr);
-    if (data) D.invites[id] = { ...data, id }; else delete D.invites[id]; Demo.save(); schedule();
+    if (MODE === "fb") return saved(data ? FB.fs.doc("work_invites/" + id).set(clean(data)) : FB.fs.doc("work_invites/" + id).delete());
+    if (data) D.invites[id] = { ...data, id }; else delete D.invites[id]; Demo.save(); schedule(); return true;
   },
 };
 
@@ -389,7 +412,7 @@ const route = () => { const [name = "home", id = ""] = location.hash.replace(/^#
 const go = (h) => { location.hash = h; };
 
 // 사람
-const user = (uid) => D.users[uid] || { name: "알 수 없음", uid };
+const user = (uid) => D.users[uid] || (D.allUsers || {})[uid] || { name: "알 수 없음", uid }; // 사용 중지한 사람도 이름은 보여요
 const dn = (u) => (u && (u.displayName || u.name)) || "알 수 없음"; // 표시 이름 (없으면 아이디)
 const uName = (uid) => dn(user(uid));
 const firstName = (n) => (/^[가-힣]{3}$/.test(n) ? n.slice(1) : n); // 최예리 → 예리
@@ -593,6 +616,7 @@ function render() {
     checkNew();
   }
   if (!ME) { app.innerHTML = route().name === "join" ? joinView(route().id) : authReady ? loginView() : '<div class="boot">불러오는 중…</div>'; syncWorklog(); return; }
+  if (mustPw()) { if (!$("#pwForce", app)) { modalRoot.innerHTML = ""; app.innerHTML = pwForceView(); } syncWorklog(); return; }
   const r = route();
   // 다시 그려도 입력 중인 글자·커서가 사라지지 않게
   const act = document.activeElement; const focusId = act && act.id && app.contains(act) ? act.id : null;
@@ -672,7 +696,7 @@ function worklogView() {
   return `<div class="wl-ph"></div>`;
 }
 let wlHost = null, wlTimer = null;
-const wlAllowed = () => ME && MODE === "fb" && !isGuest();
+const wlAllowed = () => ME && MODE === "fb" && !isGuest() && !mustPw();
 function wlMake() {
   if (wlHost || !wlAllowed()) return;
   wlHost = document.createElement("div"); wlHost.id = "wl-host";
@@ -736,6 +760,7 @@ function popView() {
     return `<div class="card dropdown">
       <div class="row" style="padding:8px 10px 12px">${avatar(ME.uid, "lg")}<div><b>${esc(dn(ME))}</b><div class="muted" style="font-size:13px">${esc(roleText(ME))}</div></div></div>
       ${others.length ? `<div class="muted" style="font-size:12px;padding:4px 10px">체험판: 다른 사람으로 보기</div>${others.map((u) => `<button data-act="switchUser" data-uid="${u.uid}">${avatar(u.uid, "sm")} ${esc(dn(u))} <span class="muted" style="font-size:12px">${esc(u.title || "")}</span></button>`).join("")}<button data-act="resetDemo">↺ 체험판 처음 상태로</button>` : ""}
+      ${MODE === "fb" ? '<button data-act="changePw">🔑 비밀번호 변경</button>' : ""}
       <button data-act="hardReload">↻ 최신 버전으로 새로고침</button>
       <button data-act="logout">${ic("out")} 로그아웃</button>
     </div>`;
@@ -1124,7 +1149,7 @@ function rowCalc(r, vatMode, kind) {
   const qty = !hasV(r.qty) && hasV(r.price) ? 1 : n0(r.qty);
   const byQty = hasV(r.price) ? qty * n0(r.price) : 0;
   if (!vatMode) { const t = hasV(r.gross) ? n0(r.gross) : byQty; return { supply: t, vat: 0, total: t, autoVat: 0 }; }
-  if (hasV(r.gross) && !hasV(r.price)) {
+  if (hasV(r.gross)) { // 합계를 직접 적으면 수량·단가가 있어도 그 금액을 써요
     const total = n0(r.gross); const s0 = Math.round(total / 1.1); const autoVat = total - s0; const vat = hasV(r.vat) ? n0(r.vat) : autoVat;
     return { supply: total - vat, vat, total, autoVat };
   }
@@ -1174,24 +1199,24 @@ function apprPaper(kind, d, rows, edit, meta) {
     const body = shown.map((r, i0) => {
       const i = edit ? i0 : rows.indexOf(r); const c = rowCalc(r, vat, kind);
       const q = edit ? numIn(i, "qty", "1") : hasV(r.qty) || hasV(r.price) ? money(hasV(r.qty) ? n0(r.qty) : 1) : ""; const pr = edit ? numIn(i, "price", "단가") : hasV(r.price) ? money(n0(r.price)) : "";
-      const cells = card
+      let ci = 0; const cells = card
         ? `<td>${txt(i, "date", "", "date")}</td><td>${txt(i, "place", "사용처")}</td><td>${txt(i, "item", "내용")}</td><td class="num">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`
         : vat
         ? `<td>${txt(i, "item", item0)}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num" data-aw-supply="${i}">${money(c.supply)}</td><td class="num">${edit ? `<input class="pin num" data-aw="rows.${i}.vat" value="${esc(r.vat ?? "")}" inputmode="numeric" placeholder="${money(c.autoVat)}" data-aw-vatph="${i}" title="비워 두면 10% 자동, 면세면 0">` : money(c.vat)}</td><td class="num b">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`
         : `<td>${txt(i, "item", item0)}</td><td class="num">${q}</td><td class="num">${pr}</td><td class="num b">${grossIn(i, c)}</td><td>${txt(i, "note", "비고")}</td>`;
-      return `<tr>${cells}${edit ? `<td class="del"><button type="button" class="link" data-act="awDelRow" data-v="${i}" title="이 줄 지우기">✕</button></td>` : ""}</tr>`;
+      return `<tr class="ri" data-n="${shown.indexOf(r) + 1}">${cells.replace(/<td/g, () => `<td data-l="${head[ci++] || ""}"`)}${edit ? `<td class="del"><button type="button" class="link" data-act="awDelRow" data-v="${i}" title="이 줄 지우기">✕</button></td>` : ""}</tr>`;
     }).join("");
     const lead = card ? 3 : 3;
     const sumRow = vat
-      ? `<tr class="sum"><td colspan="3">합계</td><td class="num" id="awSupply">${money(tot.supply)}</td><td class="num" id="awVat">${money(tot.vat)}</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`
-      : `<tr class="sum"><td colspan="${lead}">합계</td><td class="num" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`;
-    const hint = edit ? `<div class="aw-hint">${card ? "금액 칸에 적으면 합계가 자동으로 더해져요." : vat ? "수량×단가를 적으면 공급가액·부가세(10%)·합계가 자동 계산돼요. 영수증처럼 <b>합계금액만</b> 알면 합계 칸에 바로 적으세요. 공급가액·부가세가 자동으로 나뉘어요. 면세는 부가세 칸에 0." : "수량×단가를 적으면 금액이 자동 계산돼요. 금액만 알면 금액 칸에 바로 적어도 돼요."}</div>` : "";
+      ? `<tr class="sum"><td colspan="3">합계</td><td class="num" data-l="공급가액" id="awSupply">${money(tot.supply)}</td><td class="num" data-l="부가세" id="awVat">${money(tot.vat)}</td><td class="num" data-l="합계금액" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`
+      : `<tr class="sum"><td colspan="${lead}">합계</td><td class="num" data-l="금액(원)" id="awTotal2">${money(tot.total)}</td><td></td>${edit ? "<td></td>" : ""}</tr>`;
+    const hint = edit ? `<div class="aw-hint">${card ? "금액 칸에 적으면 합계가 자동으로 더해져요." : vat ? "수량×단가를 적으면 공급가액·부가세(10%)·합계가 자동 계산돼요. 영수증처럼 <b>합계금액만</b> 알면 합계 칸에 바로 적으세요. 공급가액·부가세가 자동으로 나뉘어요. 합계 칸에 적은 금액이 우선이에요. 면세는 부가세 칸에 0." : "수량×단가를 적으면 금액이 자동 계산돼요. 금액만 알면 금액 칸에 바로 적어도 돼요."}</div>` : "";
     const vatSwitch = edit && kind !== "expenseManual" && !card && !d.vatFixed ? `<div class="rads" style="margin-top:6px"><label><input type="radio" name="vm" data-act-change="awVat" value="0" ${vat ? "" : "checked"}> 합산 금액으로 적기</label><label><input type="radio" name="vm" data-act-change="awVat" value="1" ${vat ? "checked" : ""}> 공급가액·부가세 따로 적기</label></div>` : "";
     const reasonL = pur ? "구매사유" : card ? "사용목적" : pum ? "품의내용" : "지출사유";
     html = `<table class="paper-t">${title}${nameRow(pur || pum ? "요청자" : card ? "사용자" : "신청자")}
       <tr><th>${reasonL}</th><td colspan="4">${area("reason", pum ? "품의할 내용을 적어 주세요" : reasonL.replace("사유", " 사유").replace("목적", " 목적"), pum ? 6 : 3)}</td></tr>
       <tr><th>금액</th><td colspan="4"><b id="awTotal">${money(tot.total)}</b> 원 ${vat ? `<span class="muted" style="font-size:12px">(공급가액 <span id="awSupply2">${money(tot.supply)}</span> + 부가세 <span id="awVat2">${money(tot.vat)}</span>)</span>` : ""}${vatSwitch}</td></tr></table>
-      <table class="paper-t rows"><tr>${head.map((h) => `<th>${h}</th>`).join("")}${edit ? "<th></th>" : ""}</tr>
+      <table class="paper-t rows"><tr class="hd">${head.map((h) => `<th>${h}</th>`).join("")}${edit ? "<th></th>" : ""}</tr>
       ${body || `<tr><td colspan="${head.length}" class="muted" style="text-align:center">내역 없음</td></tr>`}${sumRow}</table>${hint}
       ${edit ? `<div class="aw-rowbtns"><button type="button" class="btn sm" data-act="awAddRow">＋ 한 줄 추가</button><button type="button" class="btn sm" data-act="awAddRow" data-v="5">＋ 5줄 추가</button><button type="button" class="btn sm" data-act="awTrimRows">빈 줄 지우기</button><span class="muted">마지막 줄에서 Enter를 누르면 새 줄이 생겨요 · 줄 끝 ✕로 지우기</span></div>` : ""}
       <table class="paper-t">${pur ? `<tr><th>구매처</th><td colspan="4">${fld("vendor", "구매처 (선택)")}</td></tr>` : card ? `<tr><th>카드</th><td colspan="4">${fld("cardName", "카드 이름 / 끝 4자리 (선택)")}</td></tr>` : pum ? "" : `<tr><th>입금계좌</th><td colspan="4">${fld("account", "은행 / 계좌번호 / 예금주")}</td></tr>`}
@@ -1403,12 +1428,15 @@ async function awSubmit() {
   const doc = { formId: aw.formId, kind: aw.kind, type: f.name, title: aw.data.title.trim(), data: { ...aw.data, ...(aw.kind === "leave" ? { days: leaveDays(aw.data) } : {}) }, rows, amount,
     line, refs: aw.refs, handlers: aw.handlers, overseers: aw.overseers, opinions: [], approvers: [...new Set([...line.map((s) => s.uid), ...aw.refs, ...aw.handlers, ...aw.overseers])],
     memo: aw.memo || "", expiresAt: Date.now() + aw.expire * 864e5, author: ME.uid, at: Date.now(), status: "pending", files: [], from: aw.data.from || "", to: aw.data.to || "" };
-  await Store.put("approvals", id, doc);
+  const ok = await Store.put("approvals", id, doc);
+  if (ok === false) { const b = $("#awSubmit"); if (b) { b.disabled = false; b.textContent = "완료"; } return; } // 실패하면 적은 내용을 그대로 남겨요
+  let fileFail = false;
   if (aw.files.length) {
-    try { const files = await uploadApprFiles(id, aw.files, (p) => { const b = $("#awSubmit"); if (b) b.textContent = `파일 올리는 중 ${p}%`; }); await Store.patch("approvals", id, { files }); }
-    catch (e) { console.error(e); toast("문서는 올렸는데 첨부파일을 올리지 못했어요. 다시 시도해 주세요."); }
+    try { const files = await uploadApprFiles(id, aw.files, (p) => { const b = $("#awSubmit"); if (b) b.textContent = `파일 올리는 중 ${p}%`; }); if ((await Store.patch("approvals", id, { files })) === false) fileFail = true; }
+    catch (e) { console.error(e); fileFail = true; }
   }
-  ui.aw = null; closeModal(); ui.apprTab = "going"; go("#/approval"); toast("결재를 올렸어요"); schedule();
+  ui.aw = null; closeModal(); ui.apprTab = "going"; go("#/approval"); schedule();
+  if (fileFail) toast("문서는 올렸는데 첨부파일을 올리지 못했어요. 회수한 뒤 다시 올려 주세요."); else if (ok === true) toast("결재를 올렸어요");
 }
 async function uploadApprFiles(aid, files, onProgress) {
   const out = []; let done = 0; const total = files.reduce((a, f) => a + f.size, 0) || 1;
@@ -1551,6 +1579,7 @@ function moreView() {
     </div>
     <div class="card card-body" style="margin-top:12px;padding-top:4px">
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="hardReload"><span style="width:24px;display:grid">↻</span><span class="title grow" style="text-align:left">최신 버전으로 새로고침 <span class="muted" style="font-size:12px">지금 v${esc(CFG.version)}</span></span></button>
+      <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="changePw"><span style="width:24px;display:grid">🔑</span><span class="title grow" style="text-align:left">비밀번호 변경</span></button>
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px" data-act="installHelp"><span style="width:24px;display:grid">📲</span><span class="title grow" style="text-align:left">휴대폰 홈 화면에 앱으로 추가하기</span></button>
       <button class="list-item" style="width:100%;border:0;background:none;padding:14px 4px;color:var(--bad)" data-act="logout"><span style="width:24px;display:grid">${ic("out")}</span><span class="title grow" style="text-align:left">로그아웃</span></button>
     </div>
@@ -1602,9 +1631,9 @@ const inviteUrl = (id) => `${location.origin}${location.pathname}#/join/${id}`;
 function adminView() {
   if (!isRealAdmin()) return `<div class="empty">관리자만 볼 수 있어요.</div>`;
   const all = Object.values(D.allUsers || D.users).sort((a, b) => dn(a).localeCompare(dn(b), "ko"));
-  const on = all.filter((u) => u.active !== false); const off = all.filter((u) => u.active === false);
+  const on = all.filter((u) => u.active !== false || u.pwHold); const held = all.filter((u) => u.pwHold && u.active === false); const off = all.filter((u) => u.active === false && !u.pwHold);
   const row = (u) => `<div class="list-item" style="cursor:pointer" data-act="editUser" data-id="${u.uid}">${avatar(u.uid)}<div class="grow"><div class="title">${esc(dn(u))}${u.displayName && u.displayName !== u.name ? ` <span class="muted" style="font-weight:400;font-size:12.5px">아이디 ${esc(u.name)}</span>` : ""}${u.uid === ME.uid ? " (나)" : ""}</div>
-    <div class="sub">${[u.title, ROLE_L[u.role], u.role === "staff" ? EMP_L[u.empType] || "" : ""].filter(Boolean).map(esc).join(" · ")}</div></div>${u.mustChangePw ? '<span class="chip warn hide-m">초기 비밀번호</span>' : ""}<span class="muted" style="width:18px;display:grid">${ic("next")}</span></div>`;
+    <div class="sub">${[u.title, ROLE_L[u.role], u.role === "staff" ? EMP_L[u.empType] || "" : ""].filter(Boolean).map(esc).join(" · ")}</div></div>${u.pwHold && u.active === false ? '<span class="chip bad">잠깐 막음</span>' : u.mustChangePw ? '<span class="chip warn">비밀번호 바꾸기 전</span>' : ""}<span class="muted" style="width:18px;display:grid">${ic("next")}</span></div>`;
   const invites = Object.values(D.invites || {}).sort((a, b) => b.createdAt - a.createdAt);
   // 아직 가입 전인 직원(등록만 한 상태)도 명단에 함께 보여요
   const pending = invites.filter((v) => !v.used).sort((a, b) => a.displayName.localeCompare(b.displayName, "ko"));
@@ -1622,6 +1651,11 @@ function adminView() {
   return `<div class="page" style="max-width:1000px">
     <div class="page-head"><div><h1 class="hide-m">직원 관리</h1><p>직원을 초대하고, 사업장·직책을 정하고, 퇴사한 직원은 사용 중지해요. 업무일지와 같은 계정이에요.</p></div><button class="btn primary" data-act="newInvite">${ic("plus")} 직원 등록</button></div>
     <div class="tabs"><button class="${tab === "users" ? "on" : ""}" data-act="adminTab" data-v="users">직원 ${on.length}${pending.length ? ` <span class="muted">+ 가입 전 ${pending.length}</span>` : ""}</button><button class="${tab === "invites" ? "on" : ""}" data-act="adminTab" data-v="invites">초대 ${invites.filter((i) => !i.used).length}</button>${off.length ? `<button class="${tab === "off" ? "on" : ""}" data-act="adminTab" data-v="off">사용 중지 ${off.length}</button>` : ""}</div>
+    ${tab === "users" && held.length ? `<section class="card" style="margin-bottom:14px;border-color:#e5c3b2"><div class="card-head"><h3>🔑 임시 비밀번호가 필요한 직원 <span class="muted">${held.length}</span></h3></div><div class="card-body">
+      <p class="muted" style="margin:0 0 10px;font-size:13.5px">지금은 로그인이 막혀 있어요. 열어 줄 사람을 고르고 버튼을 누르면 사람마다 다른 임시 비밀번호가 만들어지고, 그 사람만 다시 로그인할 수 있어요.</p>
+      <label class="row" style="gap:8px;padding:6px 0;font-weight:700"><input type="checkbox" data-act-change="pwPickAll"> 모두 고르기</label>
+      <div class="check-list" style="max-height:none">${held.map((u) => `<label class="row" style="gap:8px;padding:6px 0"><input type="checkbox" name="pwPick" value="${u.uid}" data-act-change="pwPick" ${(ui.pwPick || new Set()).has(u.uid) ? "checked" : ""}>${avatar(u.uid, "sm")} ${esc(dn(u))} <span class="muted" style="font-size:12.5px">${esc(u.role === "staff" ? storeName(u.storeId) : ROLE_L[u.role] || "")}</span></label>`).join("")}</div>
+      <button class="btn primary" style="margin-top:12px" data-act="pwMakePicked">고른 사람 임시 비밀번호 만들기</button></div></section>` : ""}
     ${tab === "users" ? groups.filter(([, l, pl], i) => l.length || pl.length || i < groups.length - 1).map(([t, l, pl]) => `<section class="card" style="margin-bottom:14px"><div class="card-head"><h3>${t} <span class="muted">${l.length + pl.length}</span></h3></div><div class="card-body">${l.map(row).join("")}${pl.map(pRow).join("")}${l.length + pl.length ? "" : '<div class="empty" style="padding:12px">아직 없어요</div>'}</div></section>`).join("") : ""}
     ${tab === "off" ? `<section class="card"><div class="card-body" style="padding-top:8px">${off.map(row).join("")}</div></section>` : ""}
     ${tab === "invites" ? `<section class="card"><div class="card-body" style="padding-top:8px">${invites.map((v) => `<div class="list-item"><div class="grow"><div class="title">${esc(v.displayName)} <span class="muted" style="font-weight:400;font-size:13px">${esc(v.role === "staff" ? wsName(v.storeId) : ROLE_L[v.role])}${v.title ? " · " + esc(v.title) : ""}</span></div>
@@ -1641,10 +1675,27 @@ function userForm(u) {
       <div class="grid2"><div class="field"><label>권한</label><select name="role" ${self || u.role === "guest" ? "disabled" : ""}>${u.role === "guest" ? '<option value="guest" selected>외부 (초대받은 프로젝트만)</option>' : ""}<option value="staff" ${u.role === "staff" ? "selected" : ""}>직원 (자기 사업장만)</option><option value="exec" ${u.role === "exec" ? "selected" : ""}>임원 (모든 사업장 보기)</option>${u.role === "admin" ? '<option value="admin" selected>관리자</option>' : ""}</select></div>
       <div class="field"><label>사업장 (직원)</label><select name="storeId">${storeOpts(u.storeId)}</select></div></div>
       <div class="field"><label>근무 형태 (직원)</label><select name="empType">${empOpts(u.empType || "regular")}</select></div>
-      <p class="muted" style="font-size:12.5px">비밀번호 초기화는 업무일지의 관리자 화면에서 할 수 있어요.</p>
+      ${self || u.role === "admin" ? '<p class="muted" style="font-size:12.5px">내 비밀번호는 오른쪽 위 내 이름 → 비밀번호 변경에서 바꿔요.</p>' : `<button type="button" class="btn sm" data-act="pwMake" data-id="${u.uid}">🔑 임시 비밀번호 만들기</button><p class="muted" style="font-size:12.5px;margin:6px 0 0">비밀번호를 잊었을 때 써요. 프로젝트와 결재선, 쓴 글은 그대로예요.</p>`}
     </div>
     <div class="modal-foot">${self ? "" : u.active === false ? `<button type="button" class="btn" data-act="userActive" data-id="${u.uid}" data-v="1" style="margin-right:auto">다시 사용</button>` : `<button type="button" class="btn danger" data-act="userActive" data-id="${u.uid}" data-v="0" style="margin-right:auto">사용 중지 (퇴사)</button>`}<button class="btn primary">저장</button></div>
   </form>`;
+}
+// 임시 비밀번호: 만든 뒤 이 창에서 한 번만 보여요 (어디에도 저장하지 않아요)
+const pwText = (x) => `[${CFG.appName}] ${x.name}님, 로그인 안내예요.\n주소: ${location.origin}${location.pathname}\n아이디: ${x.id}\n임시 비밀번호: ${x.pw}\n처음 로그인하면 새 비밀번호로 바꾸는 화면이 나와요.`;
+async function makePw(uids, btn) {
+  if (!uids.length) return toast("직원을 골라 주세요");
+  const names = uids.map((u) => uName(u)); const held = uids.every((u) => ((D.allUsers || {})[u] || {}).active === false);
+  if (!confirm(`${names.length > 3 ? names.slice(0, 3).join(", ") + ` 외 ${names.length - 3}명` : names.join(", ")}의 임시 비밀번호를 만들까요?\n${held ? "만들면 바로 로그인할 수 있게 돼요." : "지금 비밀번호로는 더 이상 로그인할 수 없게 돼요."}`)) return;
+  const label = btn.innerHTML; btn.disabled = true; btn.textContent = "만드는 중…";
+  try { const r = await Store.resetPw(uids); ui.pwDone = r.done; ui.pwPick = new Set(); openModal(pwDoneView(r)); schedule(); }
+  catch (e) { btn.disabled = false; btn.innerHTML = label; openDialog(`<div class="modal-head"><h3>만들지 못했어요</h3></div><div class="modal-body"><p style="margin:0">${esc(e.message)}</p></div><div class="modal-foot"><button class="btn primary" data-act="closeDialog">확인</button></div>`); }
+}
+function pwDoneView(r) {
+  return `<div class="modal-head"><h3>임시 비밀번호 ${r.done.length}명</h3></div><div class="modal-body">
+    ${r.done.length ? `<p style="margin-top:0"><b>이 창을 닫으면 다시 볼 수 없어요.</b> 한 사람씩 복사해서 본인에게만 보내 주세요. 단체방에는 올리지 마세요.</p>` : ""}
+    ${r.done.map((x, i) => `<div class="list-item"><div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">아이디 ${esc(x.id)} / 임시 비밀번호 <b style="color:var(--ink);user-select:all">${esc(x.pw)}</b></div></div><button class="btn sm" data-act="copyPw" data-v="${i}">${ic("copy")} 안내 복사</button></div>`).join("")}
+    ${r.failed.length ? `<p class="login-err" style="margin-top:12px">만들지 못한 사람: ${r.failed.map((x) => esc(`${x.name || "이름 없음"} (${x.why})`)).join(", ")}</p>` : ""}
+  </div><div class="modal-foot"><button class="btn primary" data-act="${r.done.length ? "pwClose" : "closeModal"}">다 전달했어요</button></div>`;
 }
 function inviteForm() {
   const def = ui.ws !== "all" && ui.ws !== "hq" ? ui.ws : ((CFG.stores || [])[0] || {}).id;
@@ -1748,7 +1799,23 @@ function joinView(token) {
   </div></div>`;
 }
 
+// ── 비밀번호 바꾸기 ──
+const mustPw = () => MODE === "fb" && ME && ME.mustChangePw === true;
+let typedPw = ""; // 방금 로그인할 때 적은 비밀번호 (바꾸기 화면에서 다시 묻지 않으려고 잠깐만 들고 있어요)
+const pwFields = (ask) => `${ask ? '<div class="field"><label>지금 비밀번호</label><input name="old" type="password" required autocomplete="current-password"></div>' : ""}
+  <div class="field"><label>새 비밀번호 (6자 이상)</label><input name="pw" type="password" required minlength="6" autocomplete="new-password"></div>
+  <div class="field"><label>새 비밀번호 한 번 더</label><input name="pw2" type="password" required minlength="6" autocomplete="new-password"></div>
+  <p class="login-err" data-pwerr></p>`;
+function pwForceView() {
+  return `<div class="login-wrap" id="pwForce"><div class="login card">
+    <img src="icon-192.png" alt="" width="72" height="72" style="border-radius:18px"><h1>비밀번호 바꾸기</h1>
+    <p class="muted"><b style="color:var(--ink)">${esc(dn(ME))}</b>님, 처음 로그인하셨어요.<br>나만 아는 비밀번호로 바꾸면 바로 시작돼요.</p>
+    <form data-form="changePw">${pwFields(!typedPw)}<button class="btn primary" style="width:100%;justify-content:center;padding:12px">바꾸고 시작하기</button></form>
+    <button class="lg-link" style="margin-top:16px" data-act="logout">로그아웃</button></div></div>`;
+}
+
 // ── 로그인 ──
+const DEMO_ON = /[?&]demo\b/.test(location.search) || !CFG.firebase; // 체험판은 주소 뒤에 ?demo 를 붙였을 때만 (직원이 진짜로 착각하지 않게)
 function loginView() {
   const fb = !!CFG.firebase;
   return `<div class="login-wrap"><div class="login2">
@@ -1760,9 +1827,8 @@ function loginView() {
       <p class="login-err" id="loginErr"></p>
       <button class="btn primary lg-btn" id="loginBtn">로그인</button>
       <button type="button" class="lg-link" data-act="forgotPw">비밀번호를 잊어버리셨나요?</button>
-    </form>
-    <div class="lg-or"><span>또는</span></div>` : ""}
-    <button class="btn lg-btn2" data-act="demo">체험판으로 둘러보기</button>
+    </form>` : ""}
+    ${DEMO_ON ? `<div class="lg-or"><span>또는</span></div><button class="btn lg-btn2" data-act="demo">체험판으로 둘러보기</button>` : ""}
     <p class="muted" style="text-align:center;font-size:12.5px;margin-top:22px">업무일지와 같은 아이디·비밀번호로 로그인해요 · v${esc(CFG.version)}</p>
   </div></div>`;
 }
@@ -1899,11 +1965,11 @@ const A = {
   switchUser: (el) => { ui.pop = null; Demo.switchUser(el.dataset.uid); toast(`${uName(el.dataset.uid)}님으로 보는 중`); },
   resetDemo: () => { if (confirm("체험판 데이터를 처음 상태로 되돌릴까요?")) { ui.pop = null; Demo.reset(); } },
   demo: () => { MODE = "demo"; Demo.start(); schedule(); },
-  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; await disablePush(); Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 }); if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
+  logout: async (el, ev) => { ev.preventDefault(); ui.pop = null; await disablePush(); typedPw = ""; Object.assign(NOTI, { reads: null, known: null, ready: false, pill: 0 }); if (MODE === "fb") await FB.logout(); ME = null; MODE = null; go("#/"); schedule(); },
   newProject: (el, ev) => { ev.preventDefault(); openModal(projectForm()); },
   editProject: (el) => openModal(projectForm(D.projects[el.dataset.id])),
   fav: (el) => { const p = D.projects[el.dataset.id]; const f = new Set(p.fav || []); f.has(ME.uid) ? f.delete(ME.uid) : f.add(ME.uid); Store.patch("projects", p.id, { fav: [...f] }); },
-  joinProject: (el) => { const p = D.projects[el.dataset.id]; Store.patch("projects", p.id, { members: [...new Set([...(p.members || []), ME.uid])] }); toast("프로젝트에 참여했어요"); },
+  joinProject: (el) => { const p = D.projects[el.dataset.id]; okToast(Store.patch("projects", p.id, { members: [...new Set([...(p.members || []), ME.uid])] }), "프로젝트에 참여했어요"); },
   leaveProject: (el) => { const p = D.projects[el.dataset.id]; if (!confirm("이 프로젝트에서 나갈까요?")) return; Store.patch("projects", p.id, { members: (p.members || []).filter((u) => u !== ME.uid), fav: (p.fav || []).filter((u) => u !== ME.uid), ...((p.managers || []).includes(ME.uid) ? { managers: p.managers.filter((u) => u !== ME.uid) } : {}) }); closeModal(); go("#/projects"); },
   delProject: (el) => { if (!confirm("프로젝트를 삭제할까요? 글은 복구할 수 없어요.")) return; const id = el.dataset.id; projPosts(id).forEach((x) => Store.del("posts", x.id)); Store.del("projects", id); closeModal(); go("#/projects"); },
   invite: (el) => { const p = D.projects[el.dataset.id]; openModal(`<div class="modal-head"><h3>구성원 초대</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div>
@@ -1962,7 +2028,14 @@ const A = {
   openEvent: (el) => openModal(eventForm(D.events[el.dataset.id])),
   delEvent: (el) => { if (confirm("일정을 삭제할까요?")) { Store.del("events", el.dataset.id); closeModal(); } },
   apprTab: (el) => { ui.apprTab = el.dataset.v; schedule(); },
-  forgotPw: () => toast("관리자에게 비밀번호 초기화를 요청해 주세요 (업무일지 관리자 화면)"),
+  forgotPw: () => toast("관리자에게 말씀해 주세요. 새 임시 비밀번호를 만들어 드려요."),
+  changePw: () => { if (MODE !== "fb") return toast("체험판에서는 비밀번호를 바꿀 수 없어요"); ui.pop = null; openModal(`<form data-form="changePw"><div class="modal-head"><h3>비밀번호 변경</h3><button type="button" class="icon-btn" data-act="closeModal">✕</button></div><div class="modal-body">${pwFields(true)}<p class="muted" style="font-size:12.5px;margin:0">업무일지 비밀번호도 함께 바뀌어요.</p></div><div class="modal-foot"><button type="button" class="btn" data-act="closeModal">취소</button><button class="btn primary">바꾸기</button></div></form>`); },
+  pwPick: (el) => { const p = ui.pwPick || (ui.pwPick = new Set()); if (el.checked) p.add(el.value); else p.delete(el.value); },
+  pwPickAll: (el) => { ui.pwPick = new Set(); $$('input[name="pwPick"]').forEach((c) => { c.checked = el.checked; if (el.checked) ui.pwPick.add(c.value); }); },
+  pwMakePicked: (el) => makePw($$('input[name="pwPick"]:checked').map((c) => c.value), el),
+  pwMake: (el) => makePw([el.dataset.id], el),
+  copyPw: async (el) => { const x = (ui.pwDone || [])[Number(el.dataset.v)]; if (!x) return; const txt = pwText(x); try { await navigator.clipboard.writeText(txt); toast(`${x.name}님 안내를 복사했어요`); } catch (e) { prompt("아래 내용을 복사해 주세요", txt); } },
+  pwClose: () => { if (!confirm("이 창을 닫으면 임시 비밀번호를 다시 볼 수 없어요. 닫을까요?")) return; ui.pwDone = null; closeModal(); },
   newAppr: () => { awNew(); openModal(awView(), "big"); },
   apprF: (el) => { ui.apprFilter[el.dataset.k] = el.value; schedule(); },
   addOpinion: (el) => openDialog(`<div class="modal-head"><h3>💬 의견 남기기</h3><button class="icon-btn" data-act="closeDialog">✕</button></div>
@@ -1976,20 +2049,20 @@ const A = {
     if (!a) return closeDialog();
     if ((what === "opinion" || what === "reject" || what === "overReject") && !text) return toast(what === "opinion" ? "의견을 적어 주세요" : "반려 사유를 적어 주세요");
     if (what === "opinion") {
-      const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; Store.patch("approvals", a.id, { opinions }); a.opinions = opinions;
-      closeDialog(); openModal(apprModal(a), "big"); return toast("의견을 남겼어요");
+      const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; el.disabled = true;
+      return okToast(Store.patch("approvals", a.id, { opinions }), "의견을 남겼어요").then((ok) => { el.disabled = false; if (!ok) return; a.opinions = opinions; closeDialog(); openModal(apprModal(a), "big"); });
     }
     if (what === "overReject") {
-      Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions: [...(a.opinions || []), { uid: ME.uid, text: "반려: " + text, at: Date.now() }] });
-      closeDialog(); closeModal(); return toast("반려했어요");
+      el.disabled = true; const p = Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions: [...(a.opinions || []), { uid: ME.uid, text: "반려: " + text, at: Date.now() }] });
+      return okToast(p, "반려했어요").then((ok) => { el.disabled = false; if (ok) { closeDialog(); closeModal(); } });
     }
     const i = curStep(a); if (i < 0 || a.line[i].uid !== ME.uid) return closeDialog();
     const ok = what === "approve";
     const line = a.line.map((x, j) => (j === i ? { ...x, status: ok ? "ok" : "no", at: Date.now(), comment: text } : x));
     const status = !ok ? "rejected" : line.every((x) => x.status === "ok") ? "approved" : "pending";
-    Store.patch("approvals", a.id, { line, status }); closeDialog(); closeModal(); toast(ok ? "승인했어요" : "반려했어요");
+    el.disabled = true; okToast(Store.patch("approvals", a.id, { line, status }), ok ? "승인했어요" : "반려했어요").then((done) => { el.disabled = false; if (done) { closeDialog(); closeModal(); } });
   },
-  handleAppr: (el) => { Store.patch("approvals", el.dataset.id, { handledAt: Date.now(), handledBy: ME.uid }); closeModal(); toast("결재 확인을 마쳤어요"); },
+  handleAppr: (el) => { okToast(Store.patch("approvals", el.dataset.id, { handledAt: Date.now(), handledBy: ME.uid }), "결재 확인을 마쳤어요").then((ok) => { if (ok) closeModal(); }); },
   formAdmin: () => openModal(formAdminView()),
   lineAdmin: () => {
     const b = baseLine();
@@ -2004,9 +2077,9 @@ const A = {
   leSave: () => {
     const b = ui.lineEdit; b.lock = !!($("#leLock") || {}).checked; const line = b.line.filter((x) => x.uid);
     if (!line.length) return toast("결재자를 한 명 이상 정해 주세요");
-    Store.put("forms", "_line", { line, handlers: b.handlers, refs: b.refs, overseers: b.overseers || [], lock: b.lock, by: ME.uid, at: Date.now() }); closeModal(); toast("기본 결재선을 저장했어요");
+    okToast(Store.put("forms", "_line", { line, handlers: b.handlers, refs: b.refs, overseers: b.overseers || [], lock: b.lock, by: ME.uid, at: Date.now() }), "기본 결재선을 저장했어요").then((ok) => { if (ok) closeModal(); });
   },
-  leClear: () => { if (!confirm("기본 결재선을 없앨까요? 직원이 결재선을 직접 고르게 돼요.")) return; Store.put("forms", "_line", { line: [], handlers: [], refs: [], lock: false, by: ME.uid, at: Date.now() }); closeModal(); toast("기본 결재선을 없앴어요"); },
+  leClear: () => { if (!confirm("기본 결재선을 없앨까요? 직원이 결재선을 직접 고르게 돼요.")) return; okToast(Store.put("forms", "_line", { line: [], handlers: [], refs: [], lock: false, by: ME.uid, at: Date.now() }), "기본 결재선을 없앴어요"); closeModal(); },
   formToggle: (el) => { const x = D.forms[el.dataset.id]; Store.patch("forms", x.id, { off: !x.off }); x.off = !x.off; openModal(formAdminView()); },
   awGo: (el) => { const st = Number(el.dataset.v); if (st > ui.aw.step) { const e = awCheck(st); if (e) return toast(e); } if (st > 0 && !ui.aw.formId) return; ui.aw.step = st; awRedraw(); },
   awTab: (el) => { ui.aw.tab = el.dataset.v; awRedraw(); },
@@ -2049,7 +2122,7 @@ const A = {
   setWs: (el) => { ui.ws = el.value; ui.room = null; schedule(); },
   adminTab: (el) => { ui.adminTab = el.dataset.v; schedule(); },
   editUser: (el) => openModal(userForm((D.allUsers || D.users)[el.dataset.id])),
-  userActive: (el) => { const u = D.allUsers[el.dataset.id]; const on = el.dataset.v === "1"; if (!confirm(on ? `${dn(u)}님 계정을 다시 사용할까요?` : `${dn(u)}님 계정을 사용 중지할까요?\n꽃밥워크와 업무일지 모두 로그인할 수 없게 돼요. (기록은 그대로 남아요)`)) return; Store.user(u.uid, { active: on }); closeModal(); toast(on ? "다시 사용하도록 바꿨어요" : "사용 중지했어요"); },
+  userActive: (el) => { const u = D.allUsers[el.dataset.id]; const on = el.dataset.v === "1"; if (on && u.mustChangePw) return makePw([u.uid], el); /* 초기 비밀번호가 남아 있을 수 있어서 새로 만들며 열어요 */ if (!confirm(on ? `${dn(u)}님 계정을 다시 사용할까요?` : `${dn(u)}님 계정을 사용 중지할까요?\n꽃밥워크와 업무일지 모두 로그인할 수 없게 돼요. (기록은 그대로 남아요)`)) return; okToast(Store.user(u.uid, { active: on }), on ? "다시 사용하도록 바꿨어요" : "사용 중지했어요"); closeModal(); },
   newInvite: () => openModal(inviteForm()),
   flowImport: () => openModal(flowImportForm()),
   copyInvite: async (el) => { const v = D.invites[el.dataset.id]; const txt = inviteText(v); try { await navigator.clipboard.writeText(txt); toast("복사했어요. 카톡에 붙여 넣으세요!"); } catch (e) { prompt("아래 내용을 복사해 주세요", txt); } },
@@ -2059,7 +2132,7 @@ const A = {
   renewInvite: async (el) => {
     const old = D.invites[el.dataset.id]; if (!old || !confirm("새 링크를 만들까요? 예전 링크는 더 이상 쓸 수 없게 돼요.")) return;
     const { id: _, ...v } = old; const id = newToken(); const nv = { ...v, createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, used: false };
-    await Store.invite(id, nv); await Store.invite(old.id, null); D.invites[id] = { ...nv, id }; openModal(inviteDone(D.invites[id]));
+    if ((await Store.invite(id, nv)) === false) return; await Store.invite(old.id, null); D.invites[id] = { ...nv, id }; openModal(inviteDone(D.invites[id]));
   },
   closeModal: () => closeModal(),
   modalBg: () => {}, // 바깥을 눌러도 닫히지 않아요 (닫기 버튼으로만)
@@ -2075,14 +2148,23 @@ const F = {
     btn.disabled = true; btn.textContent = "확인 중…"; err.textContent = "";
     const back = (msg) => { err.textContent = msg; btn.disabled = false; btn.textContent = "로그인"; };
     const t = setTimeout(() => { if (btn.disabled && !ME) back("연결이 늦어지고 있어요. 인터넷 연결을 확인하고 다시 눌러 주세요."); }, 20000);
-    try { await FB.init(); btn.textContent = "로그인 중…"; await FB.login(f.id.value, f.pw.value); } catch (e) { back(e.message || "로그인하지 못했어요."); } finally { clearTimeout(t); }
+    try { await FB.init(); btn.textContent = "로그인 중…"; typedPw = f.pw.value; setTimeout(() => { if (!mustPw()) typedPw = ""; }, 30000); await FB.login(f.id.value, f.pw.value); } catch (e) { back(e.message || "로그인하지 못했어요."); } finally { clearTimeout(t); }
+  },
+  changePw: async (f) => {
+    const force = mustPw(); const err = $("[data-pwerr]", f), btn = $(".btn.primary", f); err.textContent = "";
+    const old = f.old ? f.old.value : typedPw, pw = f.pw.value;
+    if (pw !== f.pw2.value) { err.textContent = "새 비밀번호가 서로 달라요."; return; }
+    if (pw === old) { err.textContent = "지금 비밀번호와 다른 것으로 정해 주세요."; return; }
+    btn.disabled = true;
+    try { await FB.changePw(old, pw); typedPw = ""; closeModal(); toast("비밀번호를 바꿨어요"); if (force) app.innerHTML = ""; schedule(); }
+    catch (e) { console.error(e); btn.disabled = false; err.textContent = e.message || "바꾸지 못했어요. 다시 해 주세요."; }
   },
   search: (f) => { ui.q = f.q.value; if (route().name !== "search") go("#/search"); else schedule(); },
   project: (f) => {
     const id = f.dataset.id; const fd = new FormData(f);
     const data = { name: fd.get("name").trim(), desc: fd.get("desc").trim(), color: fd.get("color") || COLORS[6], open: !!fd.get("open") };
     if (!data.name) return;
-    if (id) { Store.patch("projects", id, data); toast("저장했어요"); }
+    if (id) okToast(Store.patch("projects", id, data), "저장했어요");
     else { const nid = rid(); Store.put("projects", nid, { ...data, members: [...new Set([ME.uid, ...fd.getAll("members")])], fav: [], owner: ME.uid, createdAt: Date.now(), lastAt: Date.now() }); go("#/project/" + nid); ui.projTab = "feed"; }
     closeModal();
   },
@@ -2092,7 +2174,7 @@ const F = {
     const keep = isManager(p) ? (p.members || []).filter((u) => !D.users[u] || D.users[u].role === "guest") : p.members || [];
     const members = [...new Set([...keep, ME.uid, ...picked])];
     const patch = { members }; if (isManager(p)) patch.managers = (p.managers || []).filter((u) => members.includes(u));
-    Store.patch("projects", p.id, patch); closeModal(); toast("구성원을 저장했어요");
+    okToast(Store.patch("projects", p.id, patch), "구성원을 저장했어요"); closeModal();
   },
   post: async (f) => {
     if (ui.posting) return;
@@ -2110,8 +2192,10 @@ const F = {
       catch (e) { console.error(e); ui.posting = false; const b = $("#postBtn"); if (b) b.textContent = "올리기"; return toast(e && e.code === "storage/unauthorized" ? "파일을 올릴 권한이 없어요. 관리자에게 파일 기능 설정을 확인해 달라고 해 주세요." : "파일을 올리지 못했어요. 다시 해 주세요."); }
       ui.posting = false;
     }
-    Store.put("posts", postId, x); Store.patch("projects", f.dataset.id, { lastAt: Date.now() });
-    ui.draft = {}; ui.attach = []; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = el.dataset.bind === "prio" ? "보통" : ""; }); toast("올렸어요"); schedule();
+    ui.posting = true; const ok = await Store.put("posts", postId, x); ui.posting = false;
+    if (ok === false) { const b = $("#postBtn"); if (b) b.textContent = "올리기"; return; } // 실패하면 쓴 글을 그대로 남겨요
+    Store.patch("projects", f.dataset.id, { lastAt: Date.now() });
+    ui.draft = {}; ui.attach = []; f.reset(); $$("[data-bind]", f).forEach((el) => { el.value = el.dataset.bind === "prio" ? "보통" : ""; }); if (ok === true) toast("올렸어요"); schedule();
   },
   editPost: (f) => {
     const x = D.posts[f.dataset.id]; if (!x) return closeModal(); const fd = new FormData(f);
@@ -2120,40 +2204,41 @@ const F = {
     const p = { title, body, editedAt: Date.now() };
     if (x.kind === "task") Object.assign(p, { assignee: fd.get("assignee") || "", due: fd.get("due") || "", prio: fd.get("prio") || "보통" });
     if (x.kind === "event") Object.assign(p, { date: fd.get("date") || x.date, time: fd.get("time") || "" });
-    Store.patch("posts", x.id, p); Object.assign(x, p); closeModal(); toast("수정했어요"); schedule();
+    okToast(Store.patch("posts", x.id, p), "수정했어요").then((ok) => { if (ok) { closeModal(); schedule(); } });
   },
   comment: (f) => {
     const text = f.text.value.trim(); if (!text) return; const x = D.posts[f.dataset.id];
-    f.text.value = ""; ui.openComments[x.id] = true;
-    Store.patch("posts", x.id, { comments: [...(x.comments || []), { id: rid(), uid: ME.uid, text, at: Date.now() }] });
+    f.text.value = ""; ui.openComments[x.id] = true; const c = { id: rid(), uid: ME.uid, text, at: Date.now() };
+    (MODE === "fb" ? saved(FB.col("posts").doc(x.id).update({ comments: firebase.firestore.FieldValue.arrayUnion(c) })) : Store.patch("posts", x.id, { comments: [...(x.comments || []), c] })) // 두 사람이 동시에 써도 서로 지워지지 않게
+      .then((ok) => { if (ok === false) { const i = document.getElementById("cm-" + x.id); if (i && !i.value) i.value = text; } });
   },
   event: (f) => {
     const fd = new FormData(f); const id = f.dataset.id;
     const data = { title: fd.get("title").trim(), date: fd.get("date"), endDate: fd.get("endDate") > fd.get("date") ? fd.get("endDate") : "", time: fd.get("time") || "", scope: fd.get("scope"), memo: fd.get("memo") || "" };
-    if (id) Store.patch("events", id, data); else Store.put("events", rid(), { ...data, sid: newSid(fd.get("sid")), owner: ME.uid, at: Date.now() });
-    ui.calSel = data.date; ui.calMonth = data.date.slice(0, 7); closeModal(); toast("일정을 저장했어요");
+    okToast(id ? Store.patch("events", id, data) : Store.put("events", rid(), { ...data, sid: newSid(fd.get("sid")), owner: ME.uid, at: Date.now() }), "일정을 저장했어요");
+    ui.calSel = data.date; ui.calMonth = data.date.slice(0, 7); closeModal();
   },
   apprQ: (f) => { ui.apprFilter.q = f.q.value.trim(); schedule(); },
   newForm: (f) => {
     const fd = new FormData(f); const name = fd.get("name").trim(); if (!name) return;
-    Store.put("forms", rid(), { name, cat: fd.get("cat").trim() || "기타", kind: fd.get("kind"), desc: fd.get("desc").trim(), by: ME.uid, at: Date.now(), off: false });
-    toast("양식을 만들었어요"); setTimeout(() => openModal(formAdminView()), 100);
+    const made = Store.put("forms", rid(), { name, cat: fd.get("cat").trim() || "기타", kind: fd.get("kind"), desc: fd.get("desc").trim(), by: ME.uid, at: Date.now(), off: false });
+    okToast(made, "양식을 만들었어요"); setTimeout(() => openModal(formAdminView()), 100);
   },
   user: (f) => {
     const fd = new FormData(f); const u = D.allUsers[f.dataset.id]; const role = fd.get("role") || u.role; const staff = role === "staff";
-    Store.user(u.uid, { displayName: fd.get("displayName").trim(), title: fd.get("title").trim(), role, storeId: staff ? fd.get("storeId") : null, empType: staff ? fd.get("empType") : null });
-    closeModal(); toast("저장했어요");
+    const done = Store.user(u.uid, { displayName: fd.get("displayName").trim(), title: fd.get("title").trim(), role, storeId: staff ? fd.get("storeId") : null, empType: staff ? fd.get("empType") : null });
+    closeModal(); okToast(done, "저장했어요");
   },
   guestInvite: async (f) => {
     const fd = new FormData(f); const p = D.projects[f.dataset.id]; const id = newToken();
     const v = { displayName: fd.get("displayName").trim(), title: fd.get("title").trim(), role: "guest", storeId: null, empType: null, projectId: p.id, projectName: p.name, createdBy: ME.uid, createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, used: false };
-    await Store.invite(id, v); D.invites[id] = { ...v, id }; openModal(inviteDone(D.invites[id]));
+    if ((await Store.invite(id, v)) === false) return; D.invites[id] = { ...v, id }; openModal(inviteDone(D.invites[id]));
   },
   newInvite: async (f) => {
     const fd = new FormData(f); const role = fd.get("role"); const staff = role === "staff";
     const id = newToken();
     const v = { displayName: fd.get("displayName").trim(), title: fd.get("title").trim(), role, storeId: staff ? fd.get("storeId") : null, empType: staff ? fd.get("empType") : null, createdBy: ME.uid, createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, used: false };
-    await Store.invite(id, v); D.invites[id] = { ...v, id }; ui.adminTab = "users"; openModal(inviteDone(D.invites[id]));
+    if ((await Store.invite(id, v)) === false) return; D.invites[id] = { ...v, id }; ui.adminTab = "users"; openModal(inviteDone(D.invites[id]));
   },
   flowImport: async (f) => {
     const fd = new FormData(f); const picks = fd.getAll("pick").map(Number); if (!picks.length) return toast("만들 프로젝트를 골라 주세요");
@@ -2181,7 +2266,7 @@ const F = {
   },
   roomMembers: (f) => {
     const fd = new FormData(f); const r = D.rooms[f.dataset.id]; const members = [...new Set([...(r.members || []), ...fd.getAll("members")])];
-    Store.patch("rooms", r.id, { members, name: (fd.get("name") || "").trim() }); closeModal(); toast("저장했어요");
+    Store.patch("rooms", r.id, { members, name: (fd.get("name") || "").trim() }).then((ok) => { if (ok === true) toast("저장했어요"); }); closeModal();
   },
   msg: (f) => { const text = f.text.value.trim(); if (!text || !ui.room) return; f.text.value = ""; if (ui.room.startsWith("r:")) Store.patch("rooms", ui.room.slice(2), { lastAt: Date.now(), lastText: text.slice(0, 80), lastUid: ME.uid });
     Store.put("msgs", rid(), { room: ui.room, ...(ui.room.startsWith("all:") ? { kind: "ws", sid: roomSid(ui.room) } : ui.room.startsWith("r:") ? { kind: "room", roomId: ui.room.slice(2) } : { kind: "proj", projectId: ui.room }), uid: ME.uid, text, at: Date.now() }); },
@@ -2220,7 +2305,6 @@ async function onUser(u) {
     COLLS.forEach((c) => { D[c] = {}; }); D.sales = {}; D.invites = {};
     FB.listen(); schedule();
     if ("Notification" in window && Notification.permission === "granted") enablePush(false); // 이미 허용한 기기는 다시 연결
-    if (d.mustChangePw) toast("업무일지에서 비밀번호를 먼저 바꿔 주세요.");
   } catch (e) { await FB.auth.signOut(); ME = null; render(); const err = $("#loginErr"); if (err) err.textContent = e.message || "로그인하지 못했어요."; }
 }
 async function boot() {

@@ -4,7 +4,9 @@
 // 앱을 닫아 두어도 와요. (아이폰은 '홈 화면에 추가'한 앱에서만)
 // ─────────────────────────────────────────────
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { setGlobalOptions } = require("firebase-functions/v2");
+const { randomInt } = require("crypto");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
@@ -109,4 +111,35 @@ exports.pushApproval = onDocumentWritten("work_approvals/{id}", async (e) => {
   } else if (b && b.status === "pending" && (a.status === "approved" || a.status === "rejected")) {
     await send([a.author], { title: `전자결재 ${a.status === "approved" ? "승인" : "반려"}`, body: `${a.type} · ${cut(a.title, 80)}`, tag: "a_" + e.params.id, link });
   }
+});
+
+// ─────────────────────────────────────────────
+// 임시 비밀번호 만들기 (관리자만)
+// 계정은 그대로 두고 비밀번호만 바꿔서, 프로젝트·대화방·결재선·쓴 글이 모두 유지돼요.
+// 비밀번호는 여기서 무작위로 만들어 관리자 화면에 한 번만 돌려주고, 어디에도 저장하거나 기록하지 않아요.
+// ─────────────────────────────────────────────
+const PW_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i, l, o, 0, 1)는 뺐어요
+const tempPw = () => Array.from({ length: 10 }, () => PW_CHARS[randomInt(PW_CHARS.length)]).join("");
+exports.resetStaffPassword = onCall(async (req) => {
+  const me = req.auth && req.auth.uid; if (!me) throw new HttpsError("unauthenticated", "로그인이 필요해요.");
+  const admin1 = await userOf(me);
+  if (!admin1 || admin1.active !== true || admin1.role !== "admin") throw new HttpsError("permission-denied", "관리자만 할 수 있어요.");
+  const uids = [...new Set(Array.isArray(req.data && req.data.uids) ? req.data.uids : [])];
+  if (!uids.length || uids.length > 50 || uids.some((u) => typeof u !== "string" || !/^[\w-]{1,128}$/.test(u))) throw new HttpsError("invalid-argument", "직원을 다시 골라 주세요.");
+  if (uids.includes(me)) throw new HttpsError("invalid-argument", "내 비밀번호는 '비밀번호 변경'에서 바꿔 주세요.");
+  const done = [], failed = [];
+  for (const uid of uids) {
+    const u = await userOf(uid);
+    if (!u) { failed.push({ uid, name: "", why: "계정 정보가 없어요" }); continue; }
+    const name = u.displayName || u.name;
+    if (u.role === "admin") { failed.push({ uid, name, why: "관리자 계정은 바꿀 수 없어요" }); continue; }
+    try {
+      const pw = tempPw();
+      await admin.auth().updateUser(uid, { password: pw });
+      await admin.auth().revokeRefreshTokens(uid); // 예전 비밀번호로 들어와 있던 기기는 로그아웃
+      await db.doc("users/" + uid).update({ mustChangePw: true, active: true, pwHold: admin.firestore.FieldValue.delete() });
+      done.push({ uid, name, id: u.name, pw });
+    } catch (e) { console.error("resetStaffPassword", uid, e.code || e.message); failed.push({ uid, name, why: "바꾸지 못했어요. 다시 해 주세요" }); }
+  }
+  return { done, failed };
 });

@@ -1,6 +1,6 @@
 {
   "name": "goodbab-work-functions",
-  "description": "꽃밥워크: 앱을 닫아도 오는 알림(푸시)을 보내는 서버 기능",
+  "description": "꽃밥워크: 앱을 닫아도 오는 알림(푸시)과 임시 비밀번호 만들기 서버 기능",
   "private": true,
   "main": "index.js",
   "engines": { "node": "22" },

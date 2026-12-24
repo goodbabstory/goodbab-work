@@ -568,7 +568,6 @@ input.pin[type=date] { width: auto; }
   .paper h2 { font-size: 22px; }
   .paper-t { font-size: 12.5px; }
   .paper-t th { width: 64px; }
-  .paper-t.rows { display: block; overflow-x: auto; }
   .wiz-steps button { font-size: 13px; padding: 8px 4px; }
   .wiz-back { font-size: 14px; }
 }
@@ -716,3 +715,20 @@ html.wl-on .shell .dropdown { z-index: 40; }
 .prog input[type=range] { width: 110px; accent-color: var(--accent); }
 .pbar { display: inline-block; width: 70px; height: 6px; border-radius: 6px; background: #efe8e2; overflow: hidden; vertical-align: middle; }
 .pbar i { display: block; height: 100%; background: var(--accent); border-radius: 6px; }
+
+/* ── v0.43 휴대폰 전자결재: 내역 표를 줄마다 카드로 (옆으로 밀지 않아요) ── */
+@media (max-width: 900px) {
+  .paper-t.rows, .paper-t.rows tbody { display: block; }
+  .paper-t.rows tr.hd { display: none; }
+  .paper-t.rows tr.ri { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; position: relative; border: 1px solid #cfc6bf; border-radius: 12px; padding: 34px 12px 12px; margin-bottom: 10px; background: #fff; }
+  .paper-t.rows tr.ri::before { content: "내역 " attr(data-n); position: absolute; left: 12px; top: 9px; font-size: 12.5px; font-weight: 800; color: var(--accent); }
+  .paper-t.rows tr.ri td { border: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+  .paper-t.rows tr.ri td[data-l]::before { content: attr(data-l); display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 3px; text-align: left; }
+  .paper-t.rows tr.ri td[data-l="항목"], .paper-t.rows tr.ri td[data-l="품명"], .paper-t.rows tr.ri td[data-l="내용"], .paper-t.rows tr.ri td[data-l="비고"] { grid-column: 1 / -1; }
+  .paper-t.rows tr.ri td.del { position: absolute; right: 6px; top: 3px; width: auto; }
+  .paper-t.rows tr.ri input.pin { width: 100%; min-width: 0; font-size: 16px; padding: 9px 10px; }
+  .paper-t.rows tr.sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; background: #f4f1ee; border-radius: 12px; padding: 12px; }
+  .paper-t.rows tr.sum td { border: 0; padding: 0; background: none; }
+  .paper-t.rows tr.sum td:empty { display: none; }
+  .paper-t.rows tr.sum td[data-l]::before { content: attr(data-l) " "; font-size: 12px; font-weight: 600; color: var(--muted); }
+}

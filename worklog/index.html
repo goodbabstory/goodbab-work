@@ -541,7 +541,9 @@ const TAB_L={log:'업무일지',stock:'재고조사',chae:'채개장재고표',c
 
 // ===== 데이터 계층: Firebase(실사용) / 메모리(데모) 공통 인터페이스 =====
 const EMAIL_DOMAIN='@flowerrice.example.com';
-const ADMIN_ID='yeriberry', INIT_PW='123456';
+const ADMIN_ID='yeriberry', DEMO_PW='demo1234'; // DEMO_PW는 미리보기(데모) 모드에서만 써요. 실제 계정의 비밀번호는 코드에 두지 않아요
+const PW_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
+const tempPw=()=>{const a=[];while(a.length<10){const n=crypto.getRandomValues(new Uint8Array(1))[0];if(n<248)a.push(PW_CHARS[n%31]);}return a.join('');};
 const dn=u=>(u&&(u.displayName||u.name))||''; // 표시 이름 (없으면 아이디)
 const nameKey=n=>[...new TextEncoder().encode(String(n).normalize('NFC').trim())].map(b=>b.toString(16).padStart(2,'0')).join('');
 const DB={mode:'demo',cache:{},me:null,_sess:{},_authCb:null,actor:null,
@@ -601,7 +603,7 @@ const MEM={docs:{},ls:[],authCb:null,
   init(){
     try{const s=localStorage.getItem('fr_demo_v1');if(s)this.docs=JSON.parse(s);}catch(e){}
     if(!this.docs['users/admin']){
-      const U=(id,name,role,storeId,empType)=>{this.docs['users/'+id]={name,role,storeId:storeId||null,empType:empType||null,active:true,mustChangePw:false,_pw:INIT_PW};};
+      const U=(id,name,role,storeId,empType)=>{this.docs['users/'+id]={name,role,storeId:storeId||null,empType:empType||null,active:true,mustChangePw:false,_pw:DEMO_PW};};
       U('admin',ADMIN_ID,'admin');this.docs['users/admin'].mustChangePw=true;
       U('e1','김임원','exec');
       U('p1','이하늘','staff','pida','regular');U('p2','이바다','staff','pida','regular');U('p3','이나무','staff','pida','regular');U('p4','박구름','staff','pida','regular');U('p5','정시급','staff','pida','hourly');
@@ -635,10 +637,10 @@ const MEM={docs:{},ls:[],authCb:null,
     if(note)this.docs['history/'+rid()]={sid:'_admin',docId:path,docKey:'_admin/'+path,by:DB.me.uid,byName:dn(DB.me),at:Date.now(),last:Date.now(),note,before:{},after:{}};this.fire();},
   async setCfg(sid,kind,patch,h){const p=`stores/${sid}/config/${kind}`;const d=this.docs[p]||(this.docs[p]=clone((typeof DEMO_STOCK!=='undefined'&&DEMO_STOCK[kind])||{}));deepMerge(d,clone(patch));this.docs['history/'+rid()]={...h,at:Date.now(),last:Date.now()};this.fire();},
   async history(o){let a=Object.entries(this.range('history','','￿')).map(([id,v])=>({id,...v}));if(o.docKey)a=a.filter(x=>x.docKey===o.docKey);a.sort((x,y)=>y.last-x.last);return a.slice(0,o.limit||200);},
-  async createUser(p){if(Object.entries(this.docs).some(([k,v])=>k.startsWith('users/')&&v.name===p.name))throw new Error('이미 있는 아이디입니다.');
-    this.docs['users/'+rid()]={...p,active:true,mustChangePw:true,_pw:INIT_PW};this.fire();},
+  async createUser(p){const pw=tempPw();if(Object.entries(this.docs).some(([k,v])=>k.startsWith('users/')&&v.name===p.name))throw new Error('이미 있는 아이디입니다.');
+    this.docs['users/'+rid()]={...p,active:true,mustChangePw:true,_pw:pw};this.fire();return{id:p.name,pw};},
   async updateUser(uid,patch){Object.assign(this.docs['users/'+uid],patch);if(DB.me&&DB.me.uid===uid)Object.assign(DB.me,patch);this.fire();},
-  async resetPw(uid){Object.assign(this.docs['users/'+uid],{_pw:INIT_PW,mustChangePw:true});this.fire();},
+  async resetPw(uid){const pw=tempPw(),u=this.docs['users/'+uid];Object.assign(u,{_pw:pw,mustChangePw:true,active:true});this.fire();return{id:u.name,pw};},
   async exportAll(){return clone(this.docs);}
 };
 
@@ -666,13 +668,13 @@ const FB={app:null,auth:null,fs:null,cfg:null,
     try{idx=this.data(await this.fs.doc('loginIndex/'+key).get());}catch(e){console.warn(e);}
     if(!idx){
       if(n===ADMIN_ID){const b=await this.fs.doc('meta/bootstrap').get().catch(()=>null);
-        if(b&&!b.exists){if(p!==INIT_PW)throw new Error('처음 로그인은 초기 비밀번호로 해 주세요.');return this.bootstrap(key);}}
+        if(b&&!b.exists){if(p.length<8)throw new Error('처음 관리자 비밀번호는 8자 이상으로 정해 주세요.');return this.bootstrap(key,p);}}
       throw new Error('아이디 또는 비밀번호가 맞지 않습니다.');}
     try{await this.auth.signInWithEmailAndPassword(idx.email,p);}catch(e){throw new Error(/network/.test(e.code||'')?'네트워크 연결을 확인해 주세요.':'아이디 또는 비밀번호가 맞지 않습니다.');}
   },
-  async bootstrap(key){this._boot=true;const email=this.email(key,1);
-    try{const c=await this.auth.createUserWithEmailAndPassword(email,INIT_PW);const uid=c.user.uid;const b=this.fs.batch();
-      b.set(this.fs.doc('users/'+uid),{name:ADMIN_ID,role:'admin',storeId:null,empType:null,active:true,mustChangePw:true,createdAt:this.ts()});
+  async bootstrap(key,p){this._boot=true;const email=this.email(key,1);
+    try{const c=await this.auth.createUserWithEmailAndPassword(email,p);const uid=c.user.uid;const b=this.fs.batch();
+      b.set(this.fs.doc('users/'+uid),{name:ADMIN_ID,role:'admin',storeId:null,empType:null,active:true,mustChangePw:false,createdAt:this.ts()});
       b.set(this.fs.doc('meta/bootstrap'),{uid,at:this.ts()});
       b.set(this.fs.doc('loginIndex/'+key),{email,ver:1});await b.commit();
     }finally{this._boot=false;}
@@ -713,18 +715,21 @@ const FB={app:null,auth:null,fs:null,cfg:null,
     const a=[];(await q.get()).forEach(d=>a.push({id:d.id,...d.data({serverTimestamps:'estimate'})}));
     a.sort((x,y)=>(y.last?.toMillis?.()||0)-(x.last?.toMillis?.()||0));return a;},
   async secAuth(){if(!this.sec){this.sec=firebase.initializeApp(this.cfg,'sec');await this.sec.auth().setPersistence(firebase.auth.Auth.Persistence.NONE);}return this.sec.auth();},
-  async newAccount(name){const key=nameKey(name);if(key.length>60)throw new Error('아이디는 한글 10자 이내로 해 주세요.');
+  async newAccount(name,pw){const key=nameKey(name);if(key.length>60)throw new Error('아이디는 한글 10자 이내로 해 주세요.');
     const idx=this.data(await this.fs.doc('loginIndex/'+key).get());const ver=(idx?.ver||0)+1;const email=this.email(key,ver);
-    const sa=await this.secAuth();const c=await sa.createUserWithEmailAndPassword(email,INIT_PW);await sa.signOut();return{uid:c.user.uid,key,email,ver};},
+    const sa=await this.secAuth();const c=await sa.createUserWithEmailAndPassword(email,pw);await sa.signOut();return{uid:c.user.uid,key,email,ver};},
   async createUser(p){const key=nameKey(p.name);const idx=this.data(await this.fs.doc('loginIndex/'+key).get());
     if(idx&&idx.uid){const u=await this.fs.doc('users/'+idx.uid).get();if(u.exists)throw new Error('이미 있는 아이디입니다.');}
-    const a=await this.newAccount(p.name);const b=this.fs.batch();
+    const pw=tempPw();const a=await this.newAccount(p.name,pw);const b=this.fs.batch();
     b.set(this.fs.doc('users/'+a.uid),{...p,active:true,mustChangePw:true,createdAt:this.ts()});
-    b.set(this.fs.doc('loginIndex/'+a.key),{email:a.email,ver:a.ver,uid:a.uid});await b.commit();},
+    b.set(this.fs.doc('loginIndex/'+a.key),{email:a.email,ver:a.ver,uid:a.uid});await b.commit();return{id:p.name,pw};},
   async updateUser(uid,patch){await this.fs.doc('users/'+uid).update(patch);},
-  async resetPw(uid){const s=await this.fs.doc('users/'+uid).get();const d=s.data();const a=await this.newAccount(d.name);const b=this.fs.batch();
-    b.set(this.fs.doc('users/'+a.uid),{...d,mustChangePw:true,prevUid:uid});b.delete(this.fs.doc('users/'+uid));
-    b.set(this.fs.doc('loginIndex/'+a.key),{email:a.email,ver:a.ver,uid:a.uid});await b.commit();},
+  // 비밀번호만 새로 만들고 계정은 그대로 둬요 (꽃밥워크 서버 기능 resetStaffPassword)
+  async resetPw(uid){
+    if(!firebase.functions)await this.loadScript('https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js');
+    let r;try{r=(await this.app.functions('asia-northeast3').httpsCallable('resetStaffPassword')({uids:[uid]})).data;}
+    catch(e){console.error(e);throw new Error(/not-found|internal|unavailable/.test(e.code||'')?'임시 비밀번호를 만드는 서버 기능에 연결하지 못했습니다. 서버 기능을 올렸는지 확인해 주세요.':e.message||'초기화하지 못했습니다.');}
+    if(!r.done.length)throw new Error(r.failed[0]?r.failed[0].why:'초기화하지 못했습니다.');return r.done[0];},
   async exportAll(){const out={};const dump=async(coll)=>{(await this.fs.collection(coll).get()).forEach(d=>out[coll+'/'+d.id]=d.data());};
     await dump('users');await dump('history');for(const sid of STORE_IDS){const s=await this.fs.doc('stores/'+sid).get();if(s.exists)out['stores/'+sid]=s.data();await dump(`stores/${sid}/data`);await dump(`stores/${sid}/config`);}
     return JSON.parse(JSON.stringify(out,(k,v)=>v&&v.seconds!=null&&v.nanoseconds!=null?new Date(v.seconds*1000).toISOString():v));}
@@ -791,7 +796,7 @@ addEventListener('pagehide',()=>Saver.flush(true));
 
 function renderLogin(msg){clearAll();
   root().innerHTML=`<div class="login card"><div class="brandmark"><img src="${LOGO}" alt="" width="84" height="84"><h1>꽃밥이야기</h1></div>
-  ${DB.mode==='demo'?'<div class="note">미리보기(데모) 모드입니다. 입력한 내용은 이 기기에만 임시 보관됩니다.<br>관리자 yeriberry / 123456<br>직원 이하늘 / 123456, 임원 김임원 / 123456</div>':''}
+  ${DB.mode==='demo'?'<div class="note">미리보기(데모) 모드입니다. 입력한 내용은 이 기기에만 임시 보관됩니다.<br>관리자 yeriberry, 직원 이하늘, 임원 김임원 (비밀번호는 모두 '+DEMO_PW+')</div>':''}
   ${msg?`<div class="note bad">${esc(msg)}</div>`:''}
   <form id="lf"><div class="f"><label>아이디 (이름)</label><input id="lid" autocomplete="username" autocapitalize="off" required></div>
   <div class="f"><label>비밀번호</label><input id="lpw" type="password" autocomplete="current-password" required></div>
@@ -799,14 +804,16 @@ function renderLogin(msg){clearAll();
   $('#lf').onsubmit=async e=>{e.preventDefault();const b=$('#lbtn');b.disabled=true;b.textContent='확인 중…';
     try{await DB.login($('#lid').value,$('#lpw').value);}catch(er){renderLogin(er.message);}};
 }
+// 임시 비밀번호는 이 창에서 한 번만 보여주고 저장하지 않는다
+function pwShow(r){modal(`<h2>임시 비밀번호</h2><p style="margin-top:0">${esc(r.id)} 님에게 직접 전해 주세요. 이 창을 닫으면 다시 볼 수 없습니다.</p><div class="note" style="font-size:16px;line-height:1.8">아이디: <b>${esc(r.id)}</b><br>임시 비밀번호: <b style="user-select:all">${esc(r.pw)}</b></div><div class="row"><button class="btn" data-close>닫기</button></div>`);}
 function pwForm(force){
   const html=`<h2>비밀번호 변경</h2>${force?'<div class="note">처음 로그인하셨습니다. 본인만 아는 비밀번호로 바꿔 주세요.</div>':''}
-  <div class="f"><label>현재 비밀번호</label><input id="p0" type="password" ${force?`value="${INIT_PW}"`:''}></div>
+  <div class="f"><label>${force?'지금 비밀번호 (받으신 임시 비밀번호)':'현재 비밀번호'}</label><input id="p0" type="password" autocomplete="current-password"></div>
   <div class="f" style="margin-top:8px"><label>새 비밀번호 (6자 이상)</label><input id="p1" type="password"></div>
   <div class="f" style="margin-top:8px"><label>새 비밀번호 확인</label><input id="p2" type="password"></div>
   ${force?'<button class="btn" id="pOk" style="width:100%;padding:14px;margin-top:16px;font-size:16px">비밀번호 변경하기</button><div style="text-align:center;margin-top:28px"><button id="pOut" style="border:0;background:none;color:var(--sub);font-size:13px;text-decoration:underline;padding:6px">로그아웃</button></div>':'<div class="row"><button class="btn ghost" data-close>취소</button><button class="btn" id="pOk">변경</button></div>'}`;
   const bind=(m,close)=>{$('#pOk',m).onclick=async()=>{const o=$('#p0',m).value,a=$('#p1',m).value,b=$('#p2',m).value;
-      if(a.length<6)return toast('새 비밀번호는 6자 이상이어야 합니다.');if(a!==b)return toast('새 비밀번호가 서로 다릅니다.');if(a===INIT_PW)return toast('초기 비밀번호와 다른 것으로 정해 주세요.');
+      if(a.length<6)return toast('새 비밀번호는 6자 이상이어야 합니다.');if(a!==b)return toast('새 비밀번호가 서로 다릅니다.');if(a===o)return toast('지금 비밀번호와 다른 것으로 정해 주세요.');
       try{await DB.changePw(o,a);toast('비밀번호가 변경되었습니다.');if(close)close();if(force)renderMain();}catch(e){toast(e.message||'변경 실패');}};
     const po=$('#pOut',m);if(po)po.onclick=()=>DB.logout();};
   if(force){clearAll();root().innerHTML=`<div class="login card">${html}</div>`;bind(root());}else modal(html,bind);
@@ -1548,9 +1555,9 @@ const Admin={
     const b=$('#aBody',v);({org:()=>this.org(b),stores:()=>this.stores(b),items:()=>this.items(b),import:()=>Importer.render(b),backup:()=>this.backup(b)})[S.admTab]();},
   // --- 직원 · 조직도 ---
   org(b){const us=Object.entries(USERS).map(([uid,u])=>({uid,...u})).sort((a,c)=>(a.name||'').localeCompare(c.name||'','ko'));
-    const card=u=>`<button class="p ${u.active===false?'off':''}" data-u="${u.uid}"><b>${esc(dn(u))}</b>${u.displayName&&u.displayName!==u.name?`<span class="muted" style="font-size:12px;font-weight:400"> ${esc(u.name)}</span>`:''}<span><span class="tag ${u.role==='admin'?'a':u.role==='exec'?'e':u.empType==='hourly'?'h':u.empType==='helper'?'k':'r'}">${u.role==='staff'?(EMP_L[u.empType]||'직원'):ROLE_L[u.role]}</span>${u.active===false?' <span class="tag">중지</span>':''}${u.mustChangePw?' <span class="tag">초기비번</span>':''}</span></button>`;
+    const card=u=>`<button class="p ${u.active===false?'off':''}" data-u="${u.uid}"><b>${esc(dn(u))}</b>${u.displayName&&u.displayName!==u.name?`<span class="muted" style="font-size:12px;font-weight:400"> ${esc(u.name)}</span>`:''}<span><span class="tag ${u.role==='admin'?'a':u.role==='exec'?'e':u.empType==='hourly'?'h':u.empType==='helper'?'k':'r'}">${u.role==='staff'?(EMP_L[u.empType]||'직원'):ROLE_L[u.role]}</span>${u.active===false?' <span class="tag">중지</span>':''}${u.mustChangePw?' <span class="tag">비번 변경 전</span>':''}</span></button>`;
     const col=(t,list,extra)=>`<div class="col"><h4>${t} <span class="muted">${list.length}명</span></h4>${list.map(card).join('')||'<div class="muted">없음</div>'}${extra||''}</div>`;
-    b.innerHTML=`<div class="bar"><button class="btn" id="uAdd">＋ 계정 만들기</button><span class="muted">새 계정의 첫 비밀번호는 ${INIT_PW}이며, 처음 로그인하면 본인이 바꾸게 됩니다.</span></div>
+    b.innerHTML=`<div class="bar"><button class="btn" id="uAdd">＋ 계정 만들기</button><span class="muted">계정을 만들면 임시 비밀번호가 한 번만 보이고, 처음 로그인하면 본인이 바꾸게 됩니다.</span></div>
       <div class="org">${col('관리자 · 임원',us.filter(u=>u.role!=='staff'))}${STORE_IDS.map(s=>col(`${STORES[s].name} <span class="muted">${STORES[s].sub}</span>`,us.filter(u=>u.role==='staff'&&u.storeId===s),`<div class="muted" style="margin-top:6px">파출(주방보조): ${esc((storeCfg(s).helpers||[]).join(', ')||'없음')}</div>`)).join('')}${us.some(u=>u.role==='staff'&&!STORES[u.storeId])?col('미배치',us.filter(u=>u.role==='staff'&&!STORES[u.storeId])):''}</div>`;
     $('#uAdd',b).onclick=()=>this.userForm(null);$$('[data-u]',b).forEach(x=>x.onclick=()=>this.userForm(us.find(u=>u.uid===x.dataset.u)));},
   userForm(u){const isNew=!u;u=u||{role:'staff',storeId:'pida',empType:'regular'};const self=u.uid===DB.me.uid;
@@ -1559,16 +1566,20 @@ const Admin={
       <div class="grid" style="margin-top:8px"><div class="f"><label>계정 구분</label><select id="uR" ${self?'disabled':''}><option value="staff">직원</option><option value="exec">임원</option>${u.role==='admin'?'<option value="admin">관리자</option>':''}</select></div>
       <div class="f" id="uSw"><label>사업장</label><select id="uS">${STORE_IDS.map(s=>`<option value="${s}">${STORES[s].name}</option>`).join('')}</select></div>
       <div class="f" id="uEw"><label>직원 구분</label><select id="uE">${Object.entries(EMP_L).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div></div>
-      ${isNew?'':`<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="uPw">비밀번호 ${INIT_PW}로 초기화</button>${self?'':`<button class="btn ghost sm" id="uAct">${u.active===false?'계정 다시 사용':'계정 사용 중지'}</button>`}</div>`}
+      ${isNew?'':`<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${self||u.role==='admin'?'':'<button class="btn ghost sm" id="uPw">임시 비밀번호 새로 만들기</button>'}${self?'':`<button class="btn ghost sm" id="uAct">${u.active===false?'계정 다시 사용':'계정 사용 중지'}</button>`}</div>`}
       <div class="row"><button class="btn ghost" data-close>취소</button><button class="btn" id="uOk">${isNew?'만들기':'저장'}</button></div>`,(m,close)=>{
       $('#uR',m).value=u.role;$('#uS',m).value=STORES[u.storeId]?u.storeId:'pida';$('#uE',m).value=u.empType||'regular';
       const tog=()=>{const st=$('#uR',m).value==='staff';$('#uSw',m).classList.toggle('hide',!st);$('#uEw',m).classList.toggle('hide',!st);};$('#uR',m).onchange=tog;tog();
       $('#uOk',m).onclick=async()=>{const role=$('#uR',m).value,st=role==='staff';const p={role,storeId:st?$('#uS',m).value:null,empType:st?$('#uE',m).value:null};const btn=$('#uOk',m);btn.disabled=true;
-        try{if(isNew){const name=$('#uN',m).value.normalize('NFC').trim();if(!name)throw new Error('아이디를 입력해 주세요.');if(/[\/\s]/.test(name))throw new Error('아이디에 공백이나 / 는 쓸 수 없습니다.');await DB.createUser({name,...p});await DB.setDoc('meta/log',{t:Date.now()},`계정 생성: ${name} (${ROLE_L[role]}${st?' · '+STORES[p.storeId].name+' · '+EMP_L[p.empType]:''})`).catch(()=>{});toast('계정을 만들었습니다.');}
+        try{if(isNew){const name=$('#uN',m).value.normalize('NFC').trim();if(!name)throw new Error('아이디를 입력해 주세요.');if(/[\/\s]/.test(name))throw new Error('아이디에 공백이나 / 는 쓸 수 없습니다.');const made=await DB.createUser({name,...p});setTimeout(()=>pwShow(made),50);await DB.setDoc('meta/log',{t:Date.now()},`계정 생성: ${name} (${ROLE_L[role]}${st?' · '+STORES[p.storeId].name+' · '+EMP_L[p.empType]:''})`).catch(()=>{});toast('계정을 만들었습니다.');}
           else{await DB.updateUser(u.uid,p);await DB.setDoc('meta/log',{t:Date.now()},`계정 수정: ${u.name} → ${ROLE_L[role]}${st?' · '+STORES[p.storeId].name+' · '+EMP_L[p.empType]:''}`).catch(()=>{});toast('저장했습니다.');}
           close();renderView();}catch(e){btn.disabled=false;toast(e.message||'실패');}};
-      const pw=$('#uPw',m);if(pw)pw.onclick=async()=>{if(!await confirmBox(`${u.name} 님의 비밀번호를 ${INIT_PW}로 초기화할까요?`))return;try{await DB.resetPw(u.uid);await DB.setDoc('meta/log',{t:Date.now()},`비밀번호 초기화: ${u.name}`).catch(()=>{});toast('초기화했습니다.');close();if(self)DB.logout();else renderView();}catch(e){toast(e.message);}};
-      const ac=$('#uAct',m);if(ac)ac.onclick=async()=>{const to=u.active===false;await DB.updateUser(u.uid,{active:to});await DB.setDoc('meta/log',{t:Date.now()},`계정 ${to?'재사용':'사용 중지'}: ${u.name}`).catch(()=>{});toast(to?'다시 사용합니다.':'사용 중지했습니다.');close();renderView();};});},
+      const doPw=async()=>{const made=await DB.resetPw(u.uid);await DB.setDoc('meta/log',{t:Date.now()},`임시 비밀번호 만들기: ${u.name}`).catch(()=>{});close();renderView();setTimeout(()=>pwShow(made),50);};
+      const pw=$('#uPw',m);if(pw)pw.onclick=async()=>{if(!await confirmBox(`${u.name} 님의 임시 비밀번호를 새로 만들까요?\n지금 비밀번호로는 더 이상 로그인할 수 없게 됩니다.`))return;pw.disabled=true;try{await doPw();}catch(e){pw.disabled=false;toast(e.message,4000);}};
+      const ac=$('#uAct',m);if(ac)ac.onclick=async()=>{const to=u.active===false;
+        // 비밀번호를 한 번도 안 바꾼 계정은 예전 초기 비밀번호가 남아 있을 수 있어서, 다시 쓸 때 임시 비밀번호를 새로 만든다
+        if(to&&u.mustChangePw){if(!await confirmBox(`${u.name} 님 계정을 다시 쓰려면 임시 비밀번호를 새로 만들어야 합니다. 만들까요?`))return;ac.disabled=true;try{await doPw();}catch(e){ac.disabled=false;toast(e.message,4000);}return;}
+        await DB.updateUser(u.uid,{active:to});await DB.setDoc('meta/log',{t:Date.now()},`계정 ${to?'재사용':'사용 중지'}: ${u.name}`).catch(()=>{});toast(to?'다시 사용합니다.':'사용 중지했습니다.');close();renderView();};});},
   // --- 사업장 설정 ---
   stores(b){b.innerHTML=STORE_IDS.map(s=>{const t=tabsOf(s),c=storeCfg(s);return `<div class="card"><h3>${STORES[s].name} <span class="hint">${STORES[s].sub}</span></h3>
       <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px">${Object.keys(TAB_L).filter(k=>k in STORES[s].tabs).map(k=>`<label class="sw"><input type="checkbox" data-tab="${s}|${k}" ${t[k]?'checked':''}>${TAB_L[k]}</label>`).join('')}</div>
