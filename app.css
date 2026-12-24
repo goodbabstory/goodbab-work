@@ -871,3 +871,7 @@ html.wl-on .shell .dropdown { z-index: 40; }
 .fz1 .msg .bubble, .fz1 .croom .cn { font-size: 16.5px; } .fz2 .msg .bubble, .fz2 .croom .cn { font-size: 18.5px; } .fz1 .croom .cp { font-size: 15px; } .fz2 .croom .cp { font-size: 16.5px; }
 @media (max-width: 760px) { .msg .mm { display: none; } .msg { max-width: 86%; } .chatting .mnav, .chatting ~ .mnav { display: none; } .chat-layout.in-room { inset: 56px 0 0 0; } .chat-input { padding-bottom: calc(10px + env(safe-area-inset-bottom)); } }
 @media print { .page, .modal-body { zoom: 1 !important; } }
+
+/* ── v0.52 고정 결재선 ── */
+.aw-warn { background: #fdecea; border-color: #f3c6c0; color: #8f2318; }
+.aw-to { text-align: center; font-size: 15.5px; background: #faf6f3; border-radius: 12px; padding: 14px; margin: 18px 0 0; }

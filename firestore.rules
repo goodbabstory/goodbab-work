@@ -147,7 +147,7 @@ service cloud.firestore {
     // · 프로젝트: 사업장과 상관없이 구성원(members)만 봐요. '회사 공개' 프로젝트는 직원 누구나 찾아서 참여할 수 있어요.
     // · 외부(거래처, role 'guest'): 초대받은 프로젝트와 그 글·채팅만 볼 수 있어요.
     // · 사업장 일정·사업장 전체방: 관리자·임원은 전체, 직원은 자기 사업장 + 'every'(전 사업장 공통)
-    // · 전자결재: 기안자와 결재선에 든 사람 (관리자·임원은 전체)
+    // · 전자결재: 기안자와 결재선에 든 사람이 봐요 (관리자·임원은 전체). 승인은 정해진 결재자만 할 수 있어요
     function me() { return request.auth.uid; }
     function employee() { return active() && meDoc().role != 'guest'; }
     function wsOK(sid) { return isAdmin() || isExec() || isStaffOf(sid) || (employee() && sid == 'every'); }
@@ -215,11 +215,65 @@ service cloud.firestore {
         && request.resource.data.owner == resource.data.owner && (request.resource.data.scope == 'personal' || wsOK(request.resource.data.sid));
       allow delete: if employee() && (resource.data.owner == me() || (isAdmin() && resource.data.scope == 'team'));
     }
+    // ── 전자결재 규칙 ──
+    // 결재자는 work_forms/_line 에 적힌 한 사람(상무님)뿐이에요. 이 설정은 관리자만 바꿀 수 있어요.
+    // 결재자가 직접 올린 문서만 다른 임원(대표님)이 결재해요. 대표님은 모든 문서를 보고 언제든 반려할 수 있어요.
+    // 올린 뒤에는 금액, 내용, 결재선, 기안자를 아무도 못 바꿔요.
+    function lineCfg() { return get(/databases/$(database)/documents/work_forms/_line).data; }
+    function bossId() { return lineCfg().line[0].uid; }
+    function isOtherExec(uid) { return uid != bossId() && get(/databases/$(database)/documents/users/$(uid)).data.role == 'exec'; }
+    function apprLineOK(d) {
+      return d.line is list && d.line.size() == 1
+        && d.line[0].keys().hasOnly(['uid', 'kind', 'status']) && d.line[0].kind == 'approve' && d.line[0].status == 'wait'
+        && d.line[0].uid != me()
+        && (me() == bossId() ? isOtherExec(d.line[0].uid) : d.line[0].uid == bossId())
+        && d.handlers == lineCfg().get('handlers', []) && d.refs == lineCfg().get('refs', [])
+        && d.overseers is list && (d.overseers.size() == 0 || (d.overseers.size() == 1 && isOtherExec(d.overseers[0])))
+        && d.approvers is list
+        && d.approvers.toSet() == [d.line[0].uid].toSet().union(d.handlers.toSet()).union(d.refs.toSet()).union(d.overseers.toSet());
+    }
+    function apprNewOK(d) {
+      return d.author == me() && d.status == 'pending'
+        && d.keys().hasOnly(['formId', 'kind', 'type', 'title', 'data', 'rows', 'amount', 'line', 'refs', 'handlers', 'overseers', 'opinions', 'approvers', 'memo', 'expiresAt', 'author', 'at', 'status', 'files', 'from', 'to', 'prevId'])
+        && d.title is string && d.rows is list && d.amount is number && d.data is map
+        && d.data.name in [meDoc().get('displayName', ''), meDoc().name]
+        && d.opinions == [] && d.files == []
+        && apprLineOK(d);
+    }
+    // 이번에 바뀌는 칸이 l 안에 있는 것뿐인지
+    function apprOnly(l) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(l); }
+    // 의견은 내 이름으로 맨 뒤에 하나씩만 붙어요 (남의 의견은 못 고쳐요)
+    function opinionAdded() {
+      let o = resource.data.get('opinions', []); let n = request.resource.data.opinions;
+      return n is list && n.size() == o.size() + 1 && (o.size() == 0 || n[0:o.size()] == o)
+        && n[o.size()].keys().hasOnly(['uid', 'text', 'at']) && n[o.size()].uid == me() && n[o.size()].text is string;
+    }
+    function untouched() { return resource.data.status == 'pending' && resource.data.line.size() > 0 && resource.data.line[0].status == 'wait'; }
+    // 결재자: 자기 차례에 승인이나 반려만
+    function decideOK() {
+      let o = resource.data.line; let n = request.resource.data.line; let st = request.resource.data.status;
+      return untouched() && o.size() == 1 && n.size() == 1 && o[0].uid == me() && resource.data.author != me()
+        && apprOnly(['line', 'status'])
+        && n[0].diff(o[0]).affectedKeys().hasOnly(['status', 'at', 'comment'])
+        && ((n[0].status == 'ok' && st == 'approved') || (n[0].status == 'no' && st == 'rejected'));
+    }
     match /work_approvals/{id} {
       allow read: if employee() && (isAdmin() || isExec() || resource.data.author == me() || me() in resource.data.approvers);
-      allow create: if employee() && request.resource.data.author == me() && request.resource.data.approvers is list;
-      allow update: if employee() && (resource.data.author == me() || me() in resource.data.approvers)
-        && request.resource.data.author == resource.data.author && request.resource.data.approvers == resource.data.approvers;
+      allow create: if employee() && apprNewOK(request.resource.data);
+      allow update: if employee() && (
+        // 기안자: 결재가 시작되기 전에만 회수, 첨부파일은 올린 직후 한 번만
+        (resource.data.author == me() && untouched() && apprOnly(['status']) && request.resource.data.status == 'withdrawn')
+        || (resource.data.author == me() && untouched() && apprOnly(['files']) && resource.data.get('files', []).size() == 0)
+        || decideOK()
+        // 대표님(결재자가 아닌 임원): 진행 중이거나 승인된 문서를 반려
+        || (isExec() && me() != bossId() && resource.data.status in ['pending', 'approved']
+            && apprOnly(['status', 'rejectedBy', 'rejectedAt', 'opinions'])
+            && request.resource.data.status == 'rejected' && request.resource.data.rejectedBy == me() && opinionAdded())
+        // 의견 남기기: 문서를 볼 수 있는 사람
+        || ((isAdmin() || isExec() || resource.data.author == me() || me() in resource.data.approvers) && apprOnly(['opinions']) && opinionAdded())
+        // 담당: 승인된 문서를 확인 처리 (한 번만)
+        || (resource.data.status == 'approved' && me() in resource.data.get('handlers', []) && !('handledAt' in resource.data)
+            && apprOnly(['handledAt', 'handledBy']) && request.resource.data.handledBy == me()));
       allow delete: if false;
     }
 
