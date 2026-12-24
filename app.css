@@ -829,3 +829,24 @@ html.wl-on .shell .dropdown { z-index: 40; }
   .trow { padding: 12px 12px 12px 8px; gap: 8px; } .trow .ts { flex-wrap: wrap; } .todo-x { opacity: 1; }
   .cal .ev.task { background: var(--good); }
 }
+
+/* ── v0.46 전자결재: 결재란, 임시저장, 인쇄 ── */
+.stampbox { display: flex; justify-content: flex-end; margin: -14px -8px 14px 0; }
+.stampbox .sb { width: 68px; border: 1px solid #555; margin-left: -1px; text-align: center; font-size: 12px; background: #fff; }
+.stampbox .r { background: #f1ede9; border-bottom: 1px solid #555; font-weight: 700; padding: 2px 0; } .stampbox .s { height: 48px; display: grid; place-items: center; } .stampbox .n { font-weight: 700; } .stampbox .d { color: var(--muted); min-height: 18px; font-size: 11px; }
+.stampbox .stamp { width: 40px; height: 40px; line-height: 36px; }
+.aw-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; align-items: center; }
+.aw-note { max-width: 880px; margin: 0 auto 12px; background: #fff6e0; border: 1px solid #f0dca8; border-radius: 12px; padding: 12px 14px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.aw-saved { color: #cdbfb6; font-size: 12.5px; text-align: center; }
+.appr-sum { flex-basis: 100%; display: flex; align-items: center; gap: 12px; border-top: 1px solid #f4efeb; padding-top: 10px; font-size: 14px; }
+.appr-t { table-layout: auto; } .appr-t td { white-space: normal; } .appr-t td .ellipsis { white-space: normal; }
+#print-root { display: none; }
+@media (max-width: 760px) { .stampbox { margin: 0 0 14px; } .stampbox .sb { width: 58px; } .wiz-body { padding: 12px 10px; } .paper { overflow: hidden; } }
+@media print {
+  html, body, html.locked body { position: static !important; overflow: visible !important; height: auto !important; background: #fff !important; }
+  body > *:not(#print-root) { display: none !important; }
+  #print-root { display: block; }
+  #print-root .paper { box-shadow: none; max-width: none; padding: 0; } #print-root .pr-c { margin-top: 16px; font-size: 13px; }
+  #print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @page { margin: 16mm 14mm; }
+}

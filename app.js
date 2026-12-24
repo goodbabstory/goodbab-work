@@ -317,6 +317,18 @@ const Store = {
       return (await firebase.app().functions("asia-northeast3").httpsCallable("resetStaffPassword")({ uids })).data;
     } catch (e) { console.error(e); throw new Error(/not-found|internal|unavailable/.test(e.code || "") ? "임시 비밀번호를 만드는 서버 기능에 연결하지 못했어요. 서버 기능을 올렸는지 확인해 주세요." : e.message || "만들지 못했어요. 다시 해 주세요."); }
   },
+  // 결재 상태 바꾸기: 저장하는 순간의 문서를 다시 읽고 판단해요 (둘이 동시에 눌러도 서로 덮어쓰지 않게). fn이 글자를 돌려주면 그 안내만 띄우고 멈춰요
+  async apprTx(id, fn) {
+    if (MODE !== "fb") { const a = D.approvals[id]; const p = a ? fn(a) : "문서를 찾을 수 없어요"; if (typeof p === "string") { toast(p); return false; } return Demo.patch("approvals", id, p); }
+    const ref = FB.col("approvals").doc(id); let stop = "";
+    const ok = await saved(FB.fs.runTransaction(async (tx) => { const s = await tx.get(ref); const p = s.exists ? fn({ ...s.data(), id }) : "문서를 찾을 수 없어요"; if (typeof p === "string") { stop = p; return; } tx.update(ref, clean(p)); }));
+    if (stop) { toast(stop); return false; } return ok;
+  },
+  // 목록 칸에 하나 더하기, 빼기 (다른 사람이 동시에 바꾼 것을 지우지 않아요)
+  arr(c, id, field, add, val, more) {
+    if (MODE === "fb") { const V = firebase.firestore.FieldValue; return saved(FB.col(c).doc(id).update({ [field]: add ? V.arrayUnion(clean(val)) : V.arrayRemove(clean(val)), ...(more ? clean(more) : {}) })); }
+    const l = (D[c][id] || {})[field] || []; const s = JSON.stringify(clean(val)); const rest = l.filter((v) => JSON.stringify(v) !== s); return Demo.patch(c, id, { [field]: add ? [...rest, val] : rest, ...(more || {}) });
+  },
   // 알림 읽음 표시 (계정마다 work_reads/{uid})
   async reads(patch, replace) {
     if (MODE === "fb") { const ref = FB.fs.doc("work_reads/" + ME.uid); return (replace ? ref.set(patch) : ref.update(patch)).catch(() => ref.set({ allAt: 0, r: {} }, { merge: true }).then(() => ref.update(patch)).catch(() => {})); }
@@ -553,7 +565,7 @@ function markRead(keys) {
   const now = Date.now(); NOTI.reads.r = { ...(NOTI.reads.r || {}) }; keys.forEach((k) => { NOTI.reads.r[k] = now; });
   Store.reads(Object.fromEntries(keys.map((k) => ["r." + k, now])));
 }
-function markAllRead() { const keep = {}; ["bm", "favForms", "myLine"].forEach((k) => { if (NOTI.reads && NOTI.reads[k] !== undefined) keep[k] = NOTI.reads[k]; }); NOTI.reads = { allAt: Date.now(), r: {}, ...keep }; Store.reads(clean(NOTI.reads), true); }
+function markAllRead() { const keep = {}; ["bm", "favForms", "myLine", "awDrafts"].forEach((k) => { if (NOTI.reads && NOTI.reads[k] !== undefined) keep[k] = NOTI.reads[k]; }); NOTI.reads = { allAt: Date.now(), r: {}, ...keep }; Store.reads(clean(NOTI.reads), true); }
 // 새로 들어온 알림: "새 글 업데이트" 표시 + PC·휴대폰 알림창
 function checkNew() {
   if (!ME || !NOTI.reads) return;
@@ -1388,9 +1400,15 @@ function apprPaper(kind, d, rows, edit, meta) {
     html = `<table class="paper-t">${title}${nameRow("기안자")}
       <tr><th colspan="5" class="center">상세내용</th></tr><tr><td colspan="5">${area("body", "상세 내용을 적어 주세요", 14)}</td></tr></table>`;
   }
-  return `<div class="paper"><h2>${esc(meta.formName)}</h2>${html}<p class="muted" style="text-align:right;font-size:12px;margin-top:10px">${fmtDate(ymd(new Date(meta.at || Date.now())))}</p></div>`;
+  return `<div class="paper">${meta.a ? stampBox(meta.a) : ""}<h2>${esc(meta.formName)}</h2>${html}<p class="muted" style="text-align:right;font-size:12px;margin-top:10px">${fmtDate(ymd(new Date(meta.at || Date.now())))}</p></div>`;
 }
 
+// 문서 오른쪽 위 결재란 (도장 모양)
+function stampBox(a) {
+  const d = (ts) => (ts ? `${new Date(ts).getMonth() + 1}/${new Date(ts).getDate()}` : "");
+  const cell = (role, name, st, at) => `<div class="sb"><div class="r">${role}</div><div class="s">${st === "ok" ? `<span class="stamp">${role === "기안" ? "기안" : role === "합의" ? "합의" : "승인"}</span>` : st === "no" ? '<span class="stamp no">반려</span>' : ""}</div><div class="n">${esc(name)}</div><div class="d">${d(at)}</div></div>`;
+  return `<div class="stampbox">${cell("기안", (a.data || {}).name || uName(a.author), "ok", a.at)}${(a.line || []).map((s) => cell(lineKind(s), uName(s.uid), s.status, s.at)).join("")}</div>`;
+}
 // 결재선 칸 (기안·결재·합의)
 function lineChips(a) {
   const st = (s) => (s.status === "ok" ? "ok" : s.status === "no" ? "no" : "");
@@ -1399,6 +1417,7 @@ function lineChips(a) {
 }
 
 // ── 목록 화면 ──
+const apprMatch = (a, f) => (!f.st || a.status === f.st) && (!f.from || ymd(new Date(a.at)) >= f.from) && (!f.to || ymd(new Date(a.at)) <= f.to) && (!f.q || `${a.title} ${a.type} ${uName(a.author)} ${apprDept(a.author)}`.includes(f.q));
 function approvalView() {
   const all = vis("approvals").sort((a, b) => b.at - a.at);
   const boxes = [
@@ -1408,17 +1427,18 @@ function approvalView() {
     ["done", "완료된 문서", all.filter((a) => a.status !== "pending" && involved(a))],
     ["watch", "열람 문서 (의견·반려)", all.filter((a) => (a.overseers || []).includes(ME.uid))],
     ["ref", "참조 문서", all.filter((a) => (a.refs || []).includes(ME.uid))],
+    ["draft", "임시저장", awDrafts()],
   ];
   const admin = isAdmin() ? [["admin", "결재 문서 조회", all]] : [];
   const tab = [...boxes, ...admin].find((b) => b[0] === ui.apprTab) || boxes[0];
   let list = tab[2];
   if (tab[0] === "admin") {
     const f = ui.apprFilter || (ui.apprFilter = { st: "", from: addDays(TODAY(), -30), to: TODAY(), q: "" });
-    list = list.filter((a) => (!f.st || a.status === f.st) && (!f.from || ymd(new Date(a.at)) >= f.from) && (!f.to || ymd(new Date(a.at)) <= f.to) && (!f.q || `${a.title} ${a.type} ${uName(a.author)} ${apprDept(a.author)}`.includes(f.q)));
+    list = list.filter((a) => apprMatch(a, f));
   }
   // 가로 탭: 자리를 적게 차지하고 바로 목록이 보여요
   const tabBtn = (k, l, n) => `<button class="${tab[0] === k ? "on" : ""}" data-act="apprTab" data-v="${k}">${l}${n ? ` <span class="${k === "todo" || k === "handle" || k === "watch" ? "cnt-b" : "muted"}">${n}</span>` : ""}</button>`;
-  const shortL = { todo: "결재할 문서", going: "진행중", handle: "확인할 문서", done: "완료", watch: "열람·반려", ref: "참조" };
+  const shortL = { todo: "결재할 문서", going: "진행중", handle: "확인할 문서", done: "완료", watch: "열람·반려", ref: "참조", draft: "임시저장" };
   const f = ui.apprFilter || {};
   const showBox = (k, li) => li.length || tab[0] === k || ["todo", "going", "done"].includes(k);
   return `<div class="page appr-page2">
@@ -1428,10 +1448,12 @@ function approvalView() {
     <div class="tabs appr-tabs">${boxes.filter(([k, , li]) => showBox(k, li)).map(([k, , li]) => tabBtn(k, shortL[k], li.length)).join("")}${isAdmin() ? tabBtn("admin", "전체 문서 조회", 0) : ""}</div>
       ${tab[0] === "admin" ? `<div class="card appr-filter"><select class="input" data-act-change="apprF" data-k="st"><option value="">전체상태</option>${["pending", "approved", "rejected", "withdrawn"].map((st) => `<option value="${st}" ${f.st === st ? "selected" : ""}>${APPR_ST[st][0]}</option>`).join("")}</select>
         <div class="row" style="gap:6px"><input type="date" class="input" value="${esc(f.from || "")}" data-act-change="apprF" data-k="from"><span>-</span><input type="date" class="input" value="${esc(f.to || "")}" data-act-change="apprF" data-k="to"></div>
-        <form class="row grow" style="gap:6px;min-width:220px" data-form="apprQ"><input class="input grow" name="q" value="${esc(f.q || "")}" placeholder="제목 / 기안자 / 사업장 / 양식명"><button class="btn primary">조회</button></form></div>` : ""}
-      <div class="card table-wrap"><table class="table appr-t"><thead><tr><th>문서상태</th><th>문서명</th><th class="hide-m">진행단계</th><th class="hide-m">사업장</th><th>기안자</th><th class="hide-m">기안일</th></tr></thead><tbody>
-        ${list.map((a) => { const [l, c] = apprState(a); const n = (a.line || []).length; const d = apprDone(a); return `<tr data-act="openAppr" data-id="${a.id}" style="cursor:pointer"><td><span class="chip ${c}">${myTurn(a) ? "내 차례" : l}</span></td><td><div style="font-weight:700" class="ellipsis">${esc(a.title)}</div><div class="muted" style="font-size:12px">${esc(a.type)}${a.amount ? " · " + won(a.amount) : ""}${(a.files || []).length ? " · 📎" + a.files.length : ""}</div></td>
-          <td class="hide-m"><div class="pbar"><i style="width:${n ? (d / n) * 100 : 0}%"></i><span>${d}/${n}</span></div></td><td class="hide-m">${esc((a.data || {}).place || apprDept(a.author))}</td><td>${esc((a.data || {}).name || uName(a.author))}</td><td class="hide-m">${ymd(new Date(a.at)).slice(5)}</td></tr>`; }).join("") || `<tr><td colspan="6"><div class="empty">${tab[0] === "todo" ? "결재할 문서가 없어요 👍" : "문서가 없어요"}</div></td></tr>`}
+        <form class="row grow" style="gap:6px;min-width:220px" data-form="apprQ"><input class="input grow" name="q" value="${esc(f.q || "")}" placeholder="제목 / 기안자 / 사업장 / 양식명"><button class="btn primary">조회</button></form>
+        <div class="appr-sum"><span>${list.length}건</span><b>합계 ${won(list.reduce((s, a) => s + (a.amount || 0), 0))}</b><span class="grow"></span><button class="btn sm" data-act="apprCsv">엑셀로 받기</button></div></div>` : ""}
+      ${tab[0] === "draft" ? `<div class="card">${list.map((w) => `<div class="frow" data-act="awOpenDraft" data-id="${w.id}"><span class="fic">${ic("appr")}</span><div class="grow" style="min-width:0"><div class="ft ellipsis">${esc((w.data || {}).title || "제목 없음")}</div><div class="fs">${esc(formOf(w.formId).name)} · ${fmtTime(w.at)}까지 씀</div></div><button class="btn sm danger" data-act="awDelDraft" data-id="${w.id}">지우기</button></div>`).join("") || emptyBox("approval", "임시저장한 결재가 없어요")}</div>` : ""}
+      <div class="card" ${tab[0] === "draft" ? "hidden" : ""}><table class="table appr-t"><thead><tr><th>문서상태</th><th>문서명</th><th class="hide-m">진행단계</th><th class="hide-m">사업장</th><th>기안자</th><th class="hide-m">기안일</th></tr></thead><tbody>
+        ${(tab[0] === "draft" ? [] : list).map((a) => { const [l, c] = apprState(a); const n = (a.line || []).length; const d = apprDone(a); return `<tr data-act="openAppr" data-id="${a.id}" style="cursor:pointer"><td><span class="chip ${c}">${myTurn(a) ? "내 차례" : l}</span></td><td><div style="font-weight:700" class="ellipsis">${esc(a.title)}</div><div class="muted" style="font-size:12px">${esc(a.type)}${a.amount ? " · " + won(a.amount) : ""}${(a.files || []).length ? " · 📎" + a.files.length : ""}</div></td>
+          <td class="hide-m"><div class="pbar"><i style="width:${n ? (d / n) * 100 : 0}%"></i><span>${d}/${n}</span></div></td><td class="hide-m">${esc((a.data || {}).place || apprDept(a.author))}</td><td>${esc((a.data || {}).name || uName(a.author))}</td><td class="hide-m">${ymd(new Date(a.at)).slice(5)}</td></tr>`; }).join("") || `<tr><td colspan="6">${emptyBox("approval", tab[0] === "todo" ? "결재할 문서가 없어요" : "문서가 없어요")}</td></tr>`}
       </tbody></table></div>
   </div>`;
 }
@@ -1450,6 +1472,7 @@ function apprModal(a) {
     <div class="wiz-body view">
       <aside class="wiz-info card">
         <h3>전자결재 정보</h3>
+        <div class="aw-acts"><button class="btn sm" data-act="printAppr" data-id="${a.id}">🖨 인쇄, PDF</button>${isGuest() ? "" : `<button class="btn sm" data-act="apprAgain" data-id="${a.id}">복사해서 새로 쓰기</button>`}${canLeaveCal(a) ? (D.events["leave_" + a.id] ? '<span class="chip good">캘린더에 있어요</span>' : `<button class="btn sm" data-act="leaveCal" data-id="${a.id}">📅 캘린더에 넣기</button>`) : ""}</div>
         <div class="mgrp">등록된 첨부 파일</div>${(a.files || []).length ? filesView(a.files) : '<p class="muted" style="font-size:13px">첨부 파일이 없어요</p>'}
         <div class="mgrp">결재선</div>${lineChips(a)}
         ${(a.handlers || []).length ? `<div class="mgrp">담당</div>${a.handlers.map((u) => `<div class="lc ${a.handledAt ? "ok" : ""}"><span class="lk">${a.handledAt ? "✓" : "⏳"} 담당</span><b>${esc(uName(u))}</b><span class="muted">${a.handledAt ? fmtTime(a.handledAt).replace(/^\d{4}-/, "") : ""}</span></div>`).join("")}` : ""}
@@ -1459,10 +1482,10 @@ function apprModal(a) {
         ${a.memo ? `<div class="mgrp">기안 의견</div><div style="font-size:13.5px;white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:8px">${esc(a.memo)}</div>` : ""}
         ${a.expiresAt && a.status === "pending" ? `<p class="muted" style="font-size:12px;margin-top:12px">승인 만료: ${fmtDate(ymd(new Date(a.expiresAt)))}</p>` : ""}
       </aside>
-      <div class="wiz-doc">${apprPaper(kind, data, rows, false, { author: a.author, formName: a.type || f.name, at: a.at })}</div>
+      <div class="wiz-doc">${apprPaper(kind, data, rows, false, { author: a.author, formName: a.type || f.name, at: a.at, a })}</div>
     </div>
     <div class="wiz-bar">${canWithdraw ? `<button class="btn" data-act="withdrawAppr" data-id="${a.id}">회수</button>` : ""}<span class="grow"></span>
-      ${watch && !turn ? `<button class="btn" data-act="addOpinion" data-id="${a.id}">💬 의견 남기기</button><button class="btn danger" data-act="overReject" data-id="${a.id}">반려</button>` : turn ? `<button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
+      ${watch && !turn ? `<button class="btn" data-act="addOpinion" data-id="${a.id}">💬 의견 남기기</button><button class="btn danger" data-act="overReject" data-id="${a.id}">반려</button>` : turn ? `<button class="btn danger" data-act="decide" data-id="${a.id}" data-v="no">반려</button><button class="btn primary" data-act="decide" data-id="${a.id}" data-v="ok">${(a.line[curStep(a)] || {}).kind === "agree" ? "합의" : "승인"}</button>` : handle ? `<button class="btn primary" data-act="handleAppr" data-id="${a.id}">결재 확인 완료</button>` : a.author === ME.uid && ["rejected", "withdrawn"].includes(a.status) ? `<button class="btn primary" data-act="apprAgain" data-id="${a.id}">고쳐서 다시 올리기</button>` : `<span class="chip ${apprState(a)[1]}">${apprState(a)[0]}</span>`}</div>
   </div>`;
 }
 
@@ -1487,6 +1510,35 @@ function awPick(formId) {
   if (!aw.line.length) aw.line = (aw.defaultLine || []).map((s) => ({ ...s }));
   aw.step = 1;
 }
+// ── 결재 임시저장: 쓰는 동안 저절로 저장돼요 (내 계정에만, 휴대폰과 PC 어디서든 이어서) ──
+const awDrafts = () => Object.entries((NOTI.reads || {}).awDrafts || {}).filter(([, w]) => w && w.formId).map(([id, w]) => ({ ...w, id })).sort((a, b) => b.at - a.at);
+const awFilled = (aw) => !!aw && !!aw.formId && (["title", "reason", "body", "etc", "account", "from", "vendor"].some((k) => String(aw.data[k] || "").trim()) || aw.rows.some((r) => Object.values(r).some((v) => v !== "" && v != null)) || !!(aw.memo || "").trim());
+function awSave() {
+  clearTimeout(awSave.t); const aw = ui.aw; if (!awFilled(aw) || aw.busy) return false;
+  aw.draftId = aw.draftId || rid(); const w = clean({ at: Date.now(), formId: aw.formId, kind: aw.kind, step: Math.max(1, aw.step), line: aw.line, refs: aw.refs, handlers: aw.handlers, overseers: aw.overseers, data: aw.data, rows: aw.rows, memo: aw.memo, expire: aw.expire, locked: !!aw.locked, fromBase: !!aw.fromBase, note: aw.note || "", prevId: aw.prevId || "" });
+  const r = NOTI.reads || (NOTI.reads = { allAt: 0, r: {} }); r.awDrafts = { ...(r.awDrafts || {}), [aw.draftId]: w }; Store.reads({ ["awDrafts." + aw.draftId]: w });
+  const s = $("#awSaved"); if (s) s.textContent = `임시저장됨 ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`; return true;
+}
+const awSaveSoon = () => { clearTimeout(awSave.t); awSave.t = setTimeout(awSave, 2500); };
+function awDrop(id) { if (!id || !NOTI.reads || !(NOTI.reads.awDrafts || {})[id]) return; NOTI.reads.awDrafts = { ...NOTI.reads.awDrafts }; delete NOTI.reads.awDrafts[id]; Store.reads({ ["awDrafts." + id]: 0 }); }
+// 지난 문서 내용으로 새 결재 쓰기 (자동 계산된 값은 빼고 다시 계산해요)
+function awFrom(a) {
+  const forms = allForms(); const d0 = a.data || {}; const kind = a.kind || (a.amount ? "expense" : "memo");
+  const f = forms.find((x) => x.id === a.formId) || forms.find((x) => x.name === a.type) || forms.find((x) => x.kind === kind && !!x.vat === !!d0.vatMode) || FORMS[0];
+  awNew(); awPick(f.id); const aw = ui.aw; const { name, position, place, days, vatMode, vatFixed, ...keep } = d0;
+  Object.assign(aw.data, keep, { title: d0.title || a.title || "" }); if (vatMode !== undefined && f.vat === undefined) aw.data.vatMode = vatMode;
+  if (!a.data && a.body) aw.data[f.kind === "memo" ? "body" : "reason"] = a.body;
+  if (isMoneyKind(f.kind)) {
+    const vat = !!aw.data.vatMode;
+    aw.rows = (a.rows || []).map((r) => { const { supply, amount, ...k } = r; if (!vat || n0(k.vat) === rowCalc({ ...k, vat: "" }, true, f.kind).autoVat) delete k.vat; if (!hasV(k.price) && !hasV(k.gross) && amount) k.gross = amount; return k; });
+    if (!aw.rows.length) aw.rows = a.amount ? [{ item: a.title, gross: a.amount }] : [{}, {}, {}];
+  }
+  const no = (a.line || []).find((s) => s.status === "no"); const op = a.status === "rejected" && a.rejectedBy ? (a.opinions || []).filter((o) => o.uid === a.rejectedBy).slice(-1)[0] : null;
+  aw.note = a.status === "rejected" ? `${uName(a.rejectedBy || (no || {}).uid)}님의 반려 사유: ${((no || {}).comment || (op || {}).text || "").replace(/^반려: /, "") || "적지 않음"}` : "";
+  aw.prevId = a.id; aw.hadFiles = (a.files || []).length; aw.step = 2;
+}
+const canLeaveCal = (a) => a.kind === "leave" && a.status === "approved" && (a.data || {}).applyType !== "취소" && !!(a.data || {}).from && (isAdmin() || (a.author === ME.uid && !isGuest()));
+const apprRowsText = (a) => (a.rows || []).map((r) => [r.item || r.place, r.qty && r.price ? `${money(r.qty)}×${money(n0(r.price))}` : "", money(r.amount)].filter(Boolean).join(" ")).join(" / ");
 function awView() {
   const aw = ui.aw; const f = aw.formId ? formOf(aw.formId) : null;
   const people = peopleFor("every").filter((u) => u.uid !== ME.uid && u.role !== "guest");
@@ -1499,7 +1551,9 @@ function awView() {
     if (aw.tab === "fav") forms = forms.filter((x) => favs.includes(x.id)); else if (aw.tab === "base") forms = forms.filter((x) => x.builtin);
     if (aw.cat) forms = forms.filter((x) => x.cat === aw.cat); if (aw.q) forms = forms.filter((x) => (x.name + x.desc).includes(aw.q));
     const cats = [...new Set(allForms().map((x) => x.cat).filter(Boolean))];
+    const dl = awDrafts();
     body = `<div class="wiz-pane"><h2 class="wiz-h">결재 문서 작성</h2>
+      ${dl.length ? `<div class="aw-note"><b>쓰던 결재가 있어요</b>${dl.slice(0, 3).map((w) => `<button class="btn sm" data-act="awOpenDraft" data-id="${w.id}">${esc((w.data || {}).title || formOf(w.formId).name)} 이어 쓰기</button>`).join("")}</div>` : ""}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="${aw.tab === k ? "on" : ""}" data-act="awTab" data-v="${k}">${l}</button>`).join("")}</div>
       <div class="card" style="padding:16px"><div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px"><select class="input" style="width:auto" data-act-change="awCat"><option value="">카테고리</option>${cats.map((c) => `<option ${aw.cat === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
         <input class="input grow" id="awQ" placeholder="양식명" value="${esc(aw.q)}" data-act-change="awQ"></div>
@@ -1530,7 +1584,7 @@ function awView() {
         <div class="mgrp">결재선</div>${lineChips({ author: ME.uid, at: Date.now(), line: aw.line.map((s) => ({ ...s, status: "wait" })), status: "draft" })}
         ${aw.handlers.length ? `<div class="mgrp">담당</div><div style="font-size:13.5px">${aw.handlers.map(uName).map(esc).join(", ")}</div>` : ""}
         ${aw.refs.length ? `<div class="mgrp">참조</div><div style="font-size:13.5px">${aw.refs.map(uName).map(esc).join(", ")}</div>` : ""}
-      </aside><div class="wiz-doc">${apprPaper(aw.kind, aw.data, aw.rows, true, { author: ME.uid, formName: f.name, at: Date.now() })}</div></div>`;
+      </aside><div class="wiz-doc">${aw.note || aw.hadFiles ? `<div class="aw-note">${aw.note ? `<b>${esc(aw.note)}</b>` : ""}${aw.hadFiles ? "<span>첨부파일은 따라오지 않아요. 다시 올려 주세요.</span>" : ""}</div>` : ""}${apprPaper(aw.kind, aw.data, aw.rows, true, { author: ME.uid, formName: f.name, at: Date.now() })}</div></div>`;
   } else {
     const who = (list, label) => list.map((u, i) => `<div class="lrow"><span class="ln">${i + 1}</span><b class="grow">${esc(uName(typeof u === "string" ? u : u.uid))}</b><span class="muted">${label(u)}</span></div>`).join("") || '<p class="muted" style="font-size:13px">없음</p>';
     body = `<div class="wiz-pane"><div class="wiz-sec"><h3>문서 기본설정</h3>
@@ -1542,14 +1596,14 @@ function awView() {
   }
   return `<div class="wiz"><div class="wiz-top"><button class="wiz-back" data-act="awExit">← 나가기</button>${steps}<span style="width:90px" class="hide-m"></span></div>
     ${aw.step === 2 ? body : `<div class="wiz-scroll">${body}</div>`}
-    <div class="wiz-bar">${aw.step > 0 ? `<button class="btn" data-act="awGo" data-v="${aw.step - 1}">‹ 이전</button>` : ""}<span class="grow"></span>
+    <div class="wiz-bar">${aw.step > 0 ? `<button class="btn" data-act="awGo" data-v="${aw.step - 1}">‹ 이전</button>` : ""}<span class="grow aw-saved" id="awSaved">${aw.step >= 2 ? "쓰는 동안 저절로 임시저장돼요" : ""}</span>
       ${aw.step === 0 ? '<span class="muted" style="font-size:13px">양식을 눌러서 골라 주세요</span>' : aw.step < 3 ? `<button class="btn primary" data-act="awGo" data-v="${aw.step + 1}">다음 ›</button>` : `<button class="btn primary" data-act="awSubmit" id="awSubmit">완료</button>`}</div></div>`;
 }
 function awRedraw() { const m = $(".modal"); if (m && ui.aw) { const sc = $(".wiz-scroll, .wiz-doc", m); const top = sc ? sc.scrollTop : 0; m.innerHTML = awView(); const s2 = $(".wiz-scroll, .wiz-doc", m); if (s2) s2.scrollTop = top; } }
 function awSet(path, v) {
   const aw = ui.aw; const ps = path.split("."); let o = aw;
   for (let i = 0; i < ps.length - 1; i++) { o = o[ps[i]] = o[ps[i]] == null ? {} : o[ps[i]]; }
-  o[ps[ps.length - 1]] = v;
+  o[ps[ps.length - 1]] = v; awSaveSoon();
   // 합계·일수 바로 고치기 (다시 그리지 않아서 입력이 끊기지 않아요)
   const m = $(".modal"); if (!m) return;
   if (path.startsWith("rows.")) {
@@ -1573,6 +1627,7 @@ function awCheck(step) {
 }
 async function awSubmit() {
   const aw = ui.aw; const err = awCheck(3); if (err) return toast(err);
+  if (aw.busy) return; aw.busy = true; clearTimeout(awSave.t);
   const btn = $("#awSubmit"); if (btn) { btn.disabled = true; btn.textContent = "올리는 중…"; }
   const f = formOf(aw.formId); const id = rid(); const line = aw.line.filter((s) => s.uid).map((s) => ({ uid: s.uid, kind: s.kind || "approve", status: "wait" }));
   const vat = !!aw.data.vatMode;
@@ -1580,9 +1635,10 @@ async function awSubmit() {
   const amount = isMoneyKind(aw.kind) ? apprCalc(aw.kind, rows, vat).total : 0;
   const doc = { formId: aw.formId, kind: aw.kind, type: f.name, title: aw.data.title.trim(), data: { ...aw.data, ...(aw.kind === "leave" ? { days: leaveDays(aw.data) } : {}) }, rows, amount,
     line, refs: aw.refs, handlers: aw.handlers, overseers: aw.overseers, opinions: [], approvers: [...new Set([...line.map((s) => s.uid), ...aw.refs, ...aw.handlers, ...aw.overseers])],
-    memo: aw.memo || "", expiresAt: Date.now() + aw.expire * 864e5, author: ME.uid, at: Date.now(), status: "pending", files: [], from: aw.data.from || "", to: aw.data.to || "" };
+    memo: aw.memo || "", expiresAt: Date.now() + aw.expire * 864e5, author: ME.uid, at: Date.now(), status: "pending", files: [], from: aw.data.from || "", to: aw.data.to || "", ...(aw.prevId ? { prevId: aw.prevId } : {}) };
   const ok = await Store.put("approvals", id, doc);
-  if (ok === false) { const b = $("#awSubmit"); if (b) { b.disabled = false; b.textContent = "완료"; } return; } // 실패하면 적은 내용을 그대로 남겨요
+  if (ok === false) { aw.busy = false; const b = $("#awSubmit"); if (b) { b.disabled = false; b.textContent = "완료"; } return; } // 실패하면 적은 내용을 그대로 남겨요
+  awDrop(aw.draftId);
   let fileFail = false;
   if (aw.files.length) {
     try { const files = await uploadApprFiles(id, aw.files, (p) => { const b = $("#awSubmit"); if (b) b.textContent = `파일 올리는 중 ${p}%`; }); if ((await Store.patch("approvals", id, { files })) === false) fileFail = true; }
@@ -2017,7 +2073,7 @@ function closeDialog() { dialogRoot.innerHTML = ""; unlockScroll(); }
 function pushModal() { try { if (!(history.state || {}).gwModal) history.pushState({ gwModal: 1 }, "", location.href); } catch (e) { /* 무시 */ } }
 function popModal() { setTimeout(() => { if (!modalRoot.innerHTML && (history.state || {}).gwModal) history.back(); }, 0); }
 function openModal(html, cls) { pushModal(); lockScroll(); modalRoot.innerHTML = `<div class="modal-bg ${cls ? "big" : ""}" data-act="modalBg"><div class="modal ${cls || ""}" role="dialog">${html}</div></div>`; const f = $("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea", modalRoot); if (f && !isMobile()) f.focus(); }
-function closeModal() { const was = !!modalRoot.innerHTML; modalRoot.innerHTML = ""; ui.modalPost = null; ui.aw = null; unlockScroll(); if (was) popModal(); }
+function closeModal() { const was = !!modalRoot.innerHTML; if (ui.aw && awSave()) toast(ui.aw.files.length ? "쓰던 결재를 임시저장했어요. 첨부파일은 다시 올려 주세요" : "쓰던 결재를 임시저장했어요"); modalRoot.innerHTML = ""; ui.modalPost = null; ui.aw = null; unlockScroll(); if (was) popModal(); }
 function toast(msg, undo) { const t = $("#toast"); t.textContent = msg; toast.undo = undo || null; if (undo) { const b = document.createElement("button"); b.textContent = "되돌리기"; b.dataset.act = "toastUndo"; t.appendChild(b); } t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, undo ? 6000 : 2400); }
 
 function userChecks(name, selected, lock = [], sid = "all") {
@@ -2190,20 +2246,21 @@ const A = {
     if (!a) return closeDialog();
     if ((what === "opinion" || what === "reject" || what === "overReject") && !text) return toast(what === "opinion" ? "의견을 적어 주세요" : "반려 사유를 적어 주세요");
     if (what === "opinion") {
-      const opinions = [...(a.opinions || []), { uid: ME.uid, text, at: Date.now() }]; el.disabled = true;
-      return okToast(Store.patch("approvals", a.id, { opinions }), "의견을 남겼어요").then((ok) => { el.disabled = false; if (!ok) return; a.opinions = opinions; closeDialog(); openModal(apprModal(a), "big"); });
+      const op = { uid: ME.uid, text, at: Date.now() }; const opinions = [...(a.opinions || []), op]; el.disabled = true;
+      return okToast(Store.arr("approvals", a.id, "opinions", true, op), "의견을 남겼어요").then((ok) => { el.disabled = false; if (!ok) return; closeDialog(); openModal(apprModal({ ...a, opinions }), "big"); });
     }
     if (what === "overReject") {
-      el.disabled = true; const p = Store.patch("approvals", a.id, { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions: [...(a.opinions || []), { uid: ME.uid, text: "반려: " + text, at: Date.now() }] });
+      el.disabled = true; const p = Store.apprTx(a.id, (c) => (["pending", "approved"].includes(c.status) ? { status: "rejected", rejectedBy: ME.uid, rejectedAt: Date.now(), opinions: [...(c.opinions || []), { uid: ME.uid, text: "반려: " + text, at: Date.now() }] } : "이미 처리된 문서예요. 다시 열어 확인해 주세요"));
       return okToast(p, "반려했어요").then((ok) => { el.disabled = false; if (ok) { closeDialog(); closeModal(); } });
     }
-    const i = curStep(a); if (i < 0 || a.line[i].uid !== ME.uid) return closeDialog();
-    const ok = what === "approve";
-    const line = a.line.map((x, j) => (j === i ? { ...x, status: ok ? "ok" : "no", at: Date.now(), comment: text } : x));
-    const status = !ok ? "rejected" : line.every((x) => x.status === "ok") ? "approved" : "pending";
-    el.disabled = true; okToast(Store.patch("approvals", a.id, { line, status }), ok ? "승인했어요" : "반려했어요").then((done) => { el.disabled = false; if (done) { closeDialog(); closeModal(); } });
+    if (!myTurn(a)) return closeDialog(); const ok = what === "approve";
+    el.disabled = true; okToast(Store.apprTx(a.id, (c) => {
+      const i = curStep(c); if (i < 0 || c.line[i].uid !== ME.uid) return "그사이 문서가 바뀌었어요. 다시 열어 확인해 주세요";
+      const line = c.line.map((x, j) => (j === i ? { ...x, status: ok ? "ok" : "no", at: Date.now(), comment: text } : x));
+      return { line, status: !ok ? "rejected" : line.every((x) => x.status === "ok") ? "approved" : "pending" };
+    }), ok ? "승인했어요" : "반려했어요").then((done) => { el.disabled = false; if (done) { closeDialog(); closeModal(); } });
   },
-  handleAppr: (el) => { okToast(Store.patch("approvals", el.dataset.id, { handledAt: Date.now(), handledBy: ME.uid }), "결재 확인을 마쳤어요").then((ok) => { if (ok) closeModal(); }); },
+  handleAppr: (el) => { okToast(Store.apprTx(el.dataset.id, (c) => (myHandle(c) ? { handledAt: Date.now(), handledBy: ME.uid } : "이미 처리된 문서예요")), "결재 확인을 마쳤어요").then((ok) => { if (ok) closeModal(); }); },
   formAdmin: () => openModal(formAdminView()),
   lineAdmin: () => {
     const b = baseLine();
@@ -2222,7 +2279,27 @@ const A = {
   },
   leClear: () => { if (!confirm("기본 결재선을 없앨까요? 직원이 결재선을 직접 고르게 돼요.")) return; okToast(Store.put("forms", "_line", { line: [], handlers: [], refs: [], lock: false, by: ME.uid, at: Date.now() }), "기본 결재선을 없앴어요"); closeModal(); },
   formToggle: (el) => { const x = D.forms[el.dataset.id]; Store.patch("forms", x.id, { off: !x.off }); x.off = !x.off; openModal(formAdminView()); },
-  awGo: (el) => { const st = Number(el.dataset.v); if (st > ui.aw.step) { const e = awCheck(st); if (e) return toast(e); } if (st > 0 && !ui.aw.formId) return; ui.aw.step = st; awRedraw(); },
+  awGo: (el) => { const st = Number(el.dataset.v); if (st > ui.aw.step) { const e = awCheck(st); if (e) return toast(e); } if (st > 0 && !ui.aw.formId) return; ui.aw.step = st; awRedraw(); awSaveSoon(); },
+  awOpenDraft: (el) => { const w = awDrafts().find((x) => x.id === el.dataset.id); if (!w) return; awNew(); const { id, at, ...v } = w; Object.assign(ui.aw, clean(v), { draftId: id, files: [] }); if (ui.aw.locked) { const b = baseLine(); if (b) { const alive = (u) => D.users[u] && u !== ME.uid; Object.assign(ui.aw, { line: b.line.filter((x) => alive(x.uid)).map((x) => ({ ...x })), refs: (b.refs || []).filter(alive), handlers: (b.handlers || []).filter((u) => D.users[u]), overseers: (b.overseers || []).filter(alive) }); } } openModal(awView(), "big"); },
+  awDelDraft: (el) => { if (confirm("임시저장한 결재를 지울까요?")) { awDrop(el.dataset.id); schedule(); } },
+  apprAgain: (el) => { const a = D.approvals[el.dataset.id]; if (!a) return; awFrom(a); openModal(awView(), "big"); },
+  printAppr: (el) => {
+    const a = D.approvals[el.dataset.id]; if (!a) return; let r = $("#print-root"); if (!r) { r = document.createElement("div"); r.id = "print-root"; document.body.appendChild(r); }
+    const cm = [...(a.line || []).filter((s) => s.comment).map((s) => [uName(s.uid), s.comment]), ...(a.opinions || []).map((o) => [uName(o.uid), o.text])];
+    r.innerHTML = apprPaper(a.kind || (a.amount ? "expenseManual" : "memo"), a.data || { title: a.title, body: a.body, reason: a.body }, a.rows || [], false, { author: a.author, formName: a.type, at: a.at, a }) + (cm.length ? `<div class="paper pr-c"><b>의견</b>${cm.map(([n, t]) => `<div>${esc(n)}: ${esc(t)}</div>`).join("")}</div>` : "");
+    setTimeout(() => { try { window.print(); } catch (e) { toast("이 기기는 인쇄를 지원하지 않아요. PC에서 열어 주세요"); } }, 50);
+  },
+  leaveCal: (el) => {
+    const a = D.approvals[el.dataset.id]; if (!a || !canLeaveCal(a)) return; const d = a.data; const u = user(a.author);
+    const ev = { title: `${uName(a.author)} ${d.leaveType === "반차" ? "반차" : "휴가"}`, date: d.from, endDate: d.to > d.from ? d.to : "", time: "", scope: "team", sid: u.storeId || "hq", owner: ME.uid, memo: "", at: Date.now() };
+    okToast(Store.put("events", "leave_" + a.id, ev), "캘린더에 넣었어요").then((ok) => { if (!ok) return; D.events["leave_" + a.id] = D.events["leave_" + a.id] || { ...ev, id: "leave_" + a.id }; if ($(".wiz")) openModal(apprModal(a), "big"); });
+  },
+  apprCsv: () => {
+    const f = ui.apprFilter || {}; const list = vis("approvals").filter((a) => apprMatch(a, f)).sort((a, b) => a.at - b.at); if (!list.length) return toast("받을 문서가 없어요");
+    const q = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t]/.test(s) && !/^-?[\d.]+$/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+    const rows = [["기안일", "상태", "양식", "제목", "기안자", "사업장", "공급가액", "부가세", "합계", "내역", "입금계좌", "구매처", "결재 확인일"], ...list.map((a) => { const d = a.data || {}; const s = (a.rows || []).reduce((x, r) => ({ s: x.s + (r.supply || 0), v: x.v + (n0(r.vat) || 0) }), { s: 0, v: 0 }); return [ymd(new Date(a.at)), apprState(a)[0], a.type, a.title, d.name || uName(a.author), d.place || apprDept(a.author), s.s || a.amount || "", d.vatMode ? s.v : "", a.amount || "", apprRowsText(a), d.account || "", d.vendor || "", a.handledAt ? ymd(new Date(a.handledAt)) : ""]; })];
+    const url = URL.createObjectURL(new Blob(["\ufeff" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" })); const l = document.createElement("a"); l.href = url; l.download = `전자결재_${f.from || ""}_${f.to || ""}.csv`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL && URL.revokeObjectURL(url), 5000); toast(`${list.length}건을 받았어요`);
+  },
   awTab: (el) => { ui.aw.tab = el.dataset.v; awRedraw(); },
   awCat: (el) => { ui.aw.cat = el.value; awRedraw(); },
   awQ: (el) => { ui.aw.q = el.value.trim(); awRedraw(); },
@@ -2244,7 +2321,7 @@ const A = {
   awVat: (el) => { ui.aw.data.vatMode = el.value === "1"; awRedraw(); },
   awExpire: (el) => { ui.aw.expire = Number(el.dataset.v); awRedraw(); },
   awSubmit: () => awSubmit(),
-  awExit: () => { if (ui.aw && ui.aw.step > 0 && !confirm("작성 중인 결재 문서를 닫을까요? 적은 내용은 사라져요.")) return; closeModal(); },
+  awExit: () => { closeModal(); schedule(); }, // 쓰던 내용은 임시저장돼요
   openAppr: (el, ev) => { ev.preventDefault(); ui.pop = null; const a = D.approvals[el.dataset.id]; if (a) { if (route().name !== "approval") go("#/approval"); openModal(apprModal(a), "big"); } },
   decide: (el) => {
     const a = D.approvals[el.dataset.id]; const ok = el.dataset.v === "ok"; const agree = ((a.line || [])[curStep(a)] || {}).kind === "agree";
@@ -2253,7 +2330,7 @@ const A = {
       <div class="modal-body"><label class="muted" style="font-size:13px;font-weight:700">${ok ? "결재 의견" : "반려 사유"}</label><textarea id="dlgText" class="input" rows="5" placeholder="${ok ? "" : "반려 사유를 적어 주세요"}">${ok ? (agree ? "합의합니다" : "승인합니다") : ""}</textarea></div>
       <div class="modal-foot"><button class="btn" data-act="closeDialog">닫기</button><button class="btn ${ok ? "primary" : "danger"}" data-act="dlgGo" data-do="${ok ? "approve" : "reject"}" data-id="${a.id}">${label}하기</button></div>`);
   },
-  withdrawAppr: (el) => { if (confirm("결재를 회수할까요?")) { Store.patch("approvals", el.dataset.id, { status: "withdrawn" }); closeModal(); } },
+  withdrawAppr: (el) => { if (confirm("결재를 회수할까요?")) okToast(Store.apprTx(el.dataset.id, (c) => (c.status === "pending" && !apprDone(c) ? { status: "withdrawn" } : "이미 결재가 시작돼서 회수할 수 없어요")), "회수했어요. 고쳐서 다시 올릴 수 있어요").then((ok) => { if (ok) closeModal(); }); },
   room: (el) => { ui.room = el.dataset.v; if (isMobile()) try { if (!(history.state || {}).gwRoom) history.pushState({ gwRoom: 1 }, "", location.href); } catch (e) { /* 무시 */ } schedule(); setTimeout(() => { const i = $("#chatInput"); if (i && !isMobile()) i.focus(); }, 50); },
   roomBack: () => { ui.room = null; schedule(); },
   chatFilter: (el) => { ui.chatFilter = el.dataset.v; schedule(); },
