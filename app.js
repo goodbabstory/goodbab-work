@@ -1748,7 +1748,7 @@ function markChatSeen(room) {
   const now = Date.now(); NOTI.reads.c = { ...(NOTI.reads.c || {}), [chatKey(room)]: now };
   Store.reads({ ["c." + chatKey(room)]: now });
 }
-const chatTime = (ts) => { const d = new Date(ts); if (ymd(d) === TODAY()) { const h = d.getHours(); return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${pad(d.getMinutes())}`; } return ymd(d) === addDays(TODAY(), -1) ? "어제" : ymd(d); };
+const chatTime = (ts) => { const d = new Date(ts); if (ymd(d) === TODAY()) { const h = d.getHours(); return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${pad(d.getMinutes())}`; } return ymd(d) === addDays(TODAY(), -1) ? "어제" : d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일` : ymd(d); };
 function roomIcon(room) {
   if (room.startsWith("all:")) return `<span class="rico" style="background:var(--rail)">${ic("building")}</span>`;
   if (room.startsWith("r:")) { const ms = ((roomObj(room) || {}).members || []).filter((u) => u !== ME.uid); return ms.length <= 1 ? `<span class="rico av">${avatar(ms[0] || ME.uid, "lg")}</span>` : `<span class="rico stack">${ms.slice(0, 3).map((u) => avatar(u, "sm")).join("")}</span>`; }
